@@ -1,0 +1,351 @@
+/*
+ * host/test_app.c - Host verification & Fixed-vs-Adaptive benchmark harness.
+ *
+ * Compiles the exact pure-C files (app.c, sim.c, ctrl.c, ui.c, health.c,
+ * _lib/oled.c) with the PC's gcc and runs deterministic checks:
+ *   [1] Signal safety invariant over 1 hour of random demand/controls
+ *   [2] Adaptive pedestrian-skip when no pedestrians are waiting
+ *   [3] Adaptive gap-out when active lane empties early
+ *   [4] Anti-starvation guarantee under continuous asymmetric load
+ *   [5] Fixed vs Adaptive waiting-time comparison across 3 scenarios (10 min each)
+ *   [6] Determinism (same seed + same inputs -> identical $TRAF line)
+ *   [7] OLED drawing & $TRAF telemetry buffer bounds
+ *   [8] Health watchdog monitor for 5 watched tasks (incl. leds)
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "app.h"
+#include "health.h"
+#include "oled.h"
+#include "i2c.h"
+
+/* ---- Fake platform ------------------------------------------------------ */
+static uint32_t sounds, sound_hz_last;
+void app_sound(uint32_t hz, uint32_t ms) { (void)ms; sounds++; sound_hz_last = hz; }
+
+static uint32_t i2c_bytes;
+int i2c_write_read(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn)
+{
+    (void)addr; (void)w; (void)r; (void)rn;
+    i2c_bytes += (uint32_t)wn;
+    return I2C_OK;
+}
+
+/* ---- CHECK macro (single evaluation) ------------------------------------ */
+static int failures, checks;
+#define CHECK(cond, ...) do {                                         \
+        int ok_ = (cond);                                             \
+        checks++;                                                     \
+        printf("  %s  ", ok_ ? "PASS" : "FAIL");                      \
+        printf(__VA_ARGS__);                                          \
+        printf("\n");                                                 \
+        if (!ok_) { failures++; }                                     \
+    } while (0)
+
+/* ---- Scripted inputs ---------------------------------------------------- */
+static pad_t pad_idle(void)
+{
+    pad_t p;
+    memset(&p, 0, sizeof p);
+    p.knob = 500;
+    p.adc_ok = 1;
+    return p;
+}
+
+static uint32_t rng = 12345u;
+static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
+
+static pad_t pad_random(void)
+{
+    pad_t p = pad_idle();
+    p.x = (int16_t)((int32_t)(rnd() % 201u) - 100);
+    p.y = (int16_t)((int32_t)(rnd() % 201u) - 100);
+    p.knob = (int16_t)(rnd() % 1001u);
+    if (rnd() % 500u == 0u) { p.pressed |= PAD_A; }
+    if (rnd() % 200u == 0u) { p.pressed |= PAD_SEL; }
+    if (rnd() % 4000u == 0u) { p.pressed |= PAD_B; }
+    return p;
+}
+
+static int leds_safe(uint8_t mask)
+{
+    int ns_go  = (mask & (LED_NS_G | LED_NS_Y)) != 0;
+    int ew_go  = (mask & (LED_EW_G | LED_EW_Y)) != 0;
+    int ped_go = (mask & LED_PED_G) != 0;
+    if (ns_go && ew_go) { return 0; }
+    if (ped_go && (ns_go || ew_go)) { return 0; }
+    return 1;
+}
+
+/* [1] Signal safety invariant over 1 hour of random controls */
+static void test_safety_fuzz(void)
+{
+    printf("\n[1] safety invariant: 1 hour (180 000 steps) of random inputs\n");
+    app_init(7);
+    const uint32_t n = 3600u * 1000u / APP_PERIOD_MS;
+    uint32_t unsafe = 0u, bad_trans = 0u;
+    uint8_t prev_phase = app_state()->ctrl.phase;
+    for (uint32_t i = 0; i < n; i++) {
+        pad_t p = pad_random();
+        app_step(APP_PERIOD_MS, &p);
+        uint8_t mask = app_led_mask();
+        if (!leds_safe(mask)) { unsafe++; }
+        uint8_t cur_phase = app_state()->ctrl.phase;
+        if (cur_phase != prev_phase) {
+            /* Direct jump from NS_GREEN to EW_GREEN or PED_WALK is illegal. */
+            if (prev_phase == PH_NS_GREEN && cur_phase != PH_NS_YELLOW && !(p.pressed & (PAD_A | PAD_B))) {
+                bad_trans++;
+            }
+            if (prev_phase == PH_EW_GREEN && cur_phase != PH_EW_YELLOW && !(p.pressed & (PAD_A | PAD_B))) {
+                bad_trans++;
+            }
+            prev_phase = cur_phase;
+        }
+    }
+    CHECK(unsafe == 0u, "conflicting green/yellow/walk LEDs on %lu/%lu steps",
+          (unsigned long)unsafe, (unsigned long)n);
+    CHECK(bad_trans == 0u, "illegal green-to-conflict transitions: %lu",
+          (unsigned long)bad_trans);
+}
+
+/* [2] Adaptive skips empty pedestrian phase; Fixed always runs it */
+static void test_ped_skip(void)
+{
+    printf("\n[2] pedestrian skip: 0 pedestrians waiting -> Adaptive skips WALK\n");
+    sim_t sim;
+    ctrl_t ctrl;
+
+    /* Run 60 s with zero pedestrian arrivals in Adaptive */
+    sim_init(&sim, 1u, SCEN_BALANCED, 0u);
+    sim.q_ns = 3; sim.q_ew = 3; sim.q_ped = 0; sim.ped_req = 0;
+    ctrl_init(&ctrl, MODE_ADAPTIVE);
+    uint32_t adapt_walk = 0u;
+    for (uint32_t t = 0; t < 60000u; t += APP_PERIOD_MS) {
+        ctrl_step(&ctrl, &sim, APP_PERIOD_MS);
+        sim.q_ns = 3; sim.q_ew = 3; sim.q_ped = 0; sim.ped_req = 0;
+        if (ctrl.phase == PH_PED_WALK) { adapt_walk++; }
+    }
+    uint32_t adapt_skips = ctrl.ped_skips;
+
+    sim_init(&sim, 1u, SCEN_BALANCED, 0u);
+    sim.q_ns = 3; sim.q_ew = 3; sim.q_ped = 0; sim.ped_req = 0;
+    ctrl_init(&ctrl, MODE_FIXED);
+    uint32_t fixed_walk = 0u;
+    for (uint32_t t = 0; t < 60000u; t += APP_PERIOD_MS) {
+        ctrl_step(&ctrl, &sim, APP_PERIOD_MS);
+        sim.q_ns = 3; sim.q_ew = 3; sim.q_ped = 0; sim.ped_req = 0;
+        if (ctrl.phase == PH_PED_WALK) { fixed_walk++; }
+    }
+
+    CHECK(adapt_walk == 0u && adapt_skips > 0u,
+          "Adaptive entered PED_WALK %lu times (ped_skips=%lu)",
+          (unsigned long)adapt_walk, (unsigned long)adapt_skips);
+    CHECK(fixed_walk > 0u,
+          "Fixed entered PED_WALK for %lu steps despite 0 pedestrians",
+          (unsigned long)fixed_walk);
+}
+
+/* [3] Adaptive gap-out switches early when active lane empties */
+static void test_gap_out(void)
+{
+    printf("\n[3] adaptive gap-out: empty N-S switches sooner than Fixed 10 000 ms\n");
+    sim_t sim;
+    ctrl_t ctrl;
+    sim_init(&sim, 1u, SCEN_BALANCED, 0u);
+    sim.q_ns = 1; sim.q_ew = 4; sim.q_ped = 0; sim.ped_req = 0;
+    ctrl_init(&ctrl, MODE_ADAPTIVE);
+
+    uint32_t ns_green_ms = 0u;
+    int seen_ns = 0;
+    for (uint32_t t = 0; t < 15000u; t += APP_PERIOD_MS) {
+        ctrl_step(&ctrl, &sim, APP_PERIOD_MS);
+        if (ctrl.phase == PH_NS_GREEN) {
+            seen_ns = 1;
+            ns_green_ms += APP_PERIOD_MS;
+            /* Simulate the single N-S car clearing at 1500 ms */
+            if (ns_green_ms >= 1500u) { sim.q_ns = 0u; }
+        } else if (seen_ns) {
+            break;
+        }
+    }
+    CHECK(ns_green_ms == CTRL_ADAPT_MIN_GREEN_MS,
+          "N-S green terminated at %lu ms (expected %u ms min-green, vs Fixed 10000 ms)",
+          (unsigned long)ns_green_ms, CTRL_ADAPT_MIN_GREEN_MS);
+}
+
+/* [4] Anti-starvation under continuous N-S saturation */
+static void test_anti_starvation(void)
+{
+    printf("\n[4] anti-starvation: heavy N-S stream still serves waiting E-W\n");
+    sim_t sim;
+    ctrl_t ctrl;
+    sim_init(&sim, 42u, SCEN_BALANCED, 0u);
+    sim.q_ns = 10; sim.q_ew = 2;
+    ctrl_init(&ctrl, MODE_ADAPTIVE);
+
+    uint32_t ew_served_at = 0u;
+    for (uint32_t t = 0; t < 30000u; t += APP_PERIOD_MS) {
+        ctrl_step(&ctrl, &sim, APP_PERIOD_MS);
+        sim_step(&sim, APP_PERIOD_MS,
+                 ctrl.phase == PH_NS_GREEN,
+                 ctrl.phase == PH_EW_GREEN,
+                 ctrl.phase == PH_PED_WALK);
+        /* Keep N-S continuously saturated */
+        if (sim.q_ns < 8u) { sim_add_veh_ns(&sim, 2u); }
+        if (ctrl.phase == PH_EW_GREEN && ew_served_at == 0u) {
+            ew_served_at = t;
+        }
+    }
+    CHECK(ew_served_at > 0u && ew_served_at <= 23000u,
+          "E-W received green at %lu ms despite continuous N-S queue (limit 23000 ms)",
+          (unsigned long)ew_served_at);
+}
+
+/* Helper to run one mode head-to-head on identical seeded traffic */
+static void run_benchmark(ctrl_mode_t mode, sim_scenario_t scen, uint16_t knob,
+                          uint32_t duration_ms, uint32_t *avg_all_ms,
+                          uint32_t *avg_veh_ms, uint32_t *max_wait_ms, uint32_t *served)
+{
+    sim_t sim;
+    ctrl_t ctrl;
+    sim_init(&sim, 2026u, scen, knob);
+    ctrl_init(&ctrl, mode);
+
+    for (uint32_t t = 0; t < duration_ms; t += APP_PERIOD_MS) {
+        ctrl_step(&ctrl, &sim, APP_PERIOD_MS);
+        sim_step(&sim, APP_PERIOD_MS,
+                 ctrl.phase == PH_NS_GREEN,
+                 ctrl.phase == PH_EW_GREEN,
+                 ctrl.phase == PH_PED_WALK);
+    }
+    *avg_all_ms  = sim_avg_all_wait_ms(&sim);
+    *avg_veh_ms  = sim_avg_veh_wait_ms(&sim);
+    *max_wait_ms = sim.max_wait_ms;
+    *served      = sim.served_veh + sim.served_ped;
+}
+
+/* [5] Fixed vs Adaptive comparison benchmark */
+static void test_fixed_vs_adaptive(void)
+{
+    printf("\n[5] comparison benchmark: Fixed vs Adaptive over 10 minutes (600 000 ms) per scenario\n");
+    const sim_scenario_t scens[] = { SCEN_BALANCED, SCEN_ASYM_NS, SCEN_PED_HEAVY };
+    const char *names[] = { "BALANCED  ", "ASYM N-S  ", "PED-HEAVY " };
+    for (int i = 0; i < 3; i++) {
+        uint32_t f_all, f_veh, f_max, f_srv;
+        uint32_t a_all, a_veh, a_max, a_srv;
+        run_benchmark(MODE_FIXED,    scens[i], 500u, 600000u, &f_all, &f_veh, &f_max, &f_srv);
+        run_benchmark(MODE_ADAPTIVE, scens[i], 500u, 600000u, &a_all, &a_veh, &a_max, &a_srv);
+        int32_t pct = f_all ? (int32_t)(((int64_t)f_all - (int64_t)a_all) * 100 / (int64_t)f_all) : 0;
+        CHECK(a_all < f_all,
+              "%s: Fixed avg=%5lu ms (veh=%5lu, max=%5lu, srv=%3lu) vs Adapt avg=%5lu ms (veh=%5lu, max=%5lu, srv=%3lu) -> %ld%% wait reduction",
+              names[i],
+              (unsigned long)f_all, (unsigned long)f_veh, (unsigned long)f_max, (unsigned long)f_srv,
+              (unsigned long)a_all, (unsigned long)a_veh, (unsigned long)a_max, (unsigned long)a_srv,
+              (long)pct);
+    }
+}
+
+/* [6] Determinism */
+static void test_determinism(void)
+{
+    printf("\n[6] determinism: same seed + same inputs = identical $TRAF telemetry\n");
+    char a[80], b[80];
+    for (int run = 0; run < 2; run++) {
+        app_init(99);
+        rng = 2024u;
+        for (int i = 0; i < 15000; i++) {
+            pad_t p = pad_random();
+            app_step(APP_PERIOD_MS, &p);
+        }
+        app_telemetry(run ? b : a, sizeof a);
+    }
+    CHECK(strcmp(a, b) == 0, "run 1 \"%s\" == run 2 \"%s\"", a, b);
+}
+
+/* [7] OLED drawing and $TRAF telemetry bounds */
+static void test_draw_and_telemetry(void)
+{
+    printf("\n[7] OLED draw & $TRAF telemetry size check\n");
+    app_init(3);
+    pad_t p = pad_idle();
+    p.pressed = PAD_SEL;
+    app_step(APP_PERIOD_MS, &p);
+    p = pad_idle();
+    for (int i = 0; i < 60; i++) { app_step(APP_PERIOD_MS, &p); }
+
+    oled_clear();
+    app_draw();
+    int lit = 0;
+    for (int y = 0; y < OLED_H; y++) {
+        for (int x = 0; x < OLED_W; x++) { lit += oled_get(x, y); }
+    }
+    i2c_bytes = 0;
+    oled_flush();
+    CHECK(lit > 100, "intersection OLED drew %d lit pixels (%lu I2C bytes)",
+          lit, (unsigned long)i2c_bytes);
+
+    char body[80];
+    int longest = 0;
+    rng = 99u;
+    for (int i = 0; i < 50000; i++) {
+        pad_t pr = pad_random();
+        app_step(APP_PERIOD_MS, &pr);
+        int n = app_telemetry(body, sizeof body);
+        if (n > longest) { longest = n; }
+    }
+    CHECK(longest < (int)sizeof body, "longest $TRAF body %d/80 bytes: \"%s\"", longest, body);
+}
+
+/* [8] Health monitor with 5 watched tasks (incl. leds) */
+static void test_health(void)
+{
+    printf("\n[8] health: 5 watched tasks (input, app, leds, display, telem)\n");
+    health_t h;
+    health_init(&h, 5, 1500, 0);
+    uint32_t now;
+    int v = -1;
+    for (now = 10; now <= 1000; now += 10) {
+        health_beat(&h, 0);
+        if (now % 20 == 0)  { health_beat(&h, 1); }
+        if (now % 50 == 0)  { health_beat(&h, 2); health_beat(&h, 3); }
+        if (now % 100 == 0) { health_beat(&h, 4); }
+        if (now % 250 == 0) { v = health_check(&h, now); }
+    }
+    CHECK(v == HEALTH_FEED && h.feeds == 4u, "all 5 beating: verdict %d, %lu feeds",
+          v, (unsigned long)h.feeds);
+
+    /* Simulate leds task (index 2) hanging at t = 1000 */
+    uint32_t first_starve = 0, force_at = 0;
+    for (; now <= 4000 && !force_at; now += 10) {
+        health_beat(&h, 0);
+        if (now % 20 == 0)  { health_beat(&h, 1); }
+        if (now % 50 == 0)  { health_beat(&h, 3); }
+        if (now % 100 == 0) { health_beat(&h, 4); }
+        if (now % 250 == 0) {
+            v = health_check(&h, now);
+            if (v == HEALTH_STARVE && !first_starve) { first_starve = now; }
+            if (v == HEALTH_FORCE) { force_at = now; }
+        }
+    }
+    CHECK(h.missing == (1u << 2), "missing bitmap 0x%02lX (expected 0x04: leds)",
+          (unsigned long)h.missing);
+    CHECK(first_starve == 1250u && force_at == 2500u,
+          "starved at %lu ms, forced reset at %lu ms",
+          (unsigned long)first_starve, (unsigned long)force_at);
+}
+
+int main(void)
+{
+    printf("host verification tests for \"%s\" (Adaptive Traffic Intersection)\n", APP_NAME);
+    test_safety_fuzz();
+    test_ped_skip();
+    test_gap_out();
+    test_anti_starvation();
+    test_fixed_vs_adaptive();
+    test_determinism();
+    test_draw_and_telemetry();
+    test_health();
+    printf("\n%d checks, %d failed\n", checks, failures);
+    return failures ? 1 : 0;
+}
