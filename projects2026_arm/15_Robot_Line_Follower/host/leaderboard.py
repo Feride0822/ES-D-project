@@ -12,7 +12,7 @@ keeps each person's best lap per track, and ranks them.  A frame whose
 checksum fails is counted and ignored - hand-edited lap times do not count.
 
     python host/leaderboard.py captures/*.txt
-    python host/leaderboard.py --track 3 captures/*.txt
+    python host/leaderboard.py --track 4 captures/*.txt
 
 Standard library only.
 """
@@ -22,7 +22,7 @@ import os
 import re
 import sys
 
-TRACKS = {1: "OVAL", 2: "S-BENDS", 3: "HAIRPINS", 4: "FIGURE-8"}
+TRACKS = {1: "FLOWER", 2: "OVAL", 3: "S-BENDS", 4: "HAIRPINS", 5: "FIGURE-8", 6: "GAUNTLET"}
 FRAME = re.compile(r"\$([^*\r\n]*)\*([0-9A-Fa-f]{2})")
 
 
@@ -55,7 +55,7 @@ def laps_in(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("files", nargs="+", help="capture files; the file name is the player's name")
-    ap.add_argument("--track", type=int, help="only this track (1-4)")
+    ap.add_argument("--track", type=int, help="only this track (1-6)")
     a = ap.parse_args()
 
     files = []

@@ -226,7 +226,7 @@ int main(int argc, char **argv)
         result_t res[4];
         for (int i = 0; i < 4; i++) {
             ctl_gains_t g = defaults; g.kp = c[i].kp; g.kd = c[i].kd; g.ki = c[i].ki;
-            res[i] = race(1, 700, g, 15, -1, 5, 120000u);
+            res[i] = race(2, 700, g, 15, -1, 5, 120000u);
             printf("   %s %5.1f %5.2f %5.1f   ", c[i].name, c[i].kp, c[i].kd, c[i].ki);
             print_ms(res[i].best);
             printf("  %5.1f mm %5.1f mm  %5.0f   %s (%d laps)\n", res[i].max_err, res[i].rms, res[i].chatter,
@@ -248,7 +248,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < 3; i++) {
             for (int j = 0; j < 3; j++) {
                 ctl_gains_t g = defaults; g.dfilt = df[j];
-                result_t r = race(1, 700, g, nz[i], -1, 5, 120000u);
+                result_t r = race(2, 700, g, nz[i], -1, 5, 120000u);
                 printf("   %4d   %.2f    ", nz[i], df[j]);
                 print_ms(r.best);
                 printf("  %5.1f mm %5.1f mm   %6.0f      %s\n", r.max_err, r.rms, r.chatter, why(r.dnf));
@@ -260,8 +260,8 @@ int main(int argc, char **argv)
     printf("\n6. A dead sensor (reads 0 forever), OVAL and S-BENDS, knob 500\n");
     printf("   dead     OVAL best  max err  result      S-BENDS best  max err  result\n");
     for (int f = -1; f < LINE_SENSORS; f += (f < 0 ? 1 : 3)) {
-        result_t a = race(0, 500, defaults, 15, f, 5, 120000u);
-        result_t b = race(1, 500, defaults, 15, f, 5, 120000u);
+        result_t a = race(1, 500, defaults, 15, f, 5, 120000u);
+        result_t b = race(2, 500, defaults, 15, f, 5, 120000u);
         if (f < 0) { printf("   none     "); } else { printf("   s%d       ", f); }
         print_ms(a.best); printf("   %5.1f mm  %-10s  ", a.max_err, why(a.dnf));
         print_ms(b.best); printf("     %5.1f mm  %s\n", b.max_err, why(b.dnf));
@@ -269,8 +269,8 @@ int main(int argc, char **argv)
 
     /* 7 ---------------------------------------------------------------- */
     {
-        result_t a = race(3, 500, defaults, 15, -1, 3, 90000u);
-        result_t b = race(3, 500, defaults, 15, -1, 3, 90000u);
+        result_t a = race(4, 500, defaults, 15, -1, 3, 90000u);
+        result_t b = race(4, 500, defaults, 15, -1, 3, 90000u);
         int same = memcmp(&a, &b, sizeof a) == 0;
         printf("\n7. Determinism: FIGURE-8 raced twice: %s\n", same ? "identical, ok" : "DIFFERENT - FAIL");
         fails += !same;
@@ -278,7 +278,7 @@ int main(int argc, char **argv)
 
     /* 8 ---------------------------------------------------------------- */
     printf("\n8. The OLED after 9 s on HAIRPINS, drawn by view.c + oled.c\n");
-    ascii_frame(2);
+    ascii_frame(3);
     printf("   bytes in the framebuffer: 1024; the firmware sends only dirty pages\n");
 
     /* 9 ---------------------------------------------------------------- */

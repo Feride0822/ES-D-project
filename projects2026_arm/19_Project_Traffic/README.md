@@ -16,9 +16,10 @@ The system simulates vehicle (`N-S`, `E-W`) and pedestrian demand at a 4-way int
 | `Main.c`, `sys.h` | RTOS platform: 7 tasks (`input`, `app`, `leds`, `telem`, `display`, `health`, `shell`) |
 | `shell.c` | Diagnostics (`stats`, `health`, `scan`, `hang`, `spin`) + `mode`, `scen`, `spawn`, `cmp` |
 | `diagram.json`, `wokwi.toml` | Wokwi Nucleo-C031C6 + App Board + 8 traffic LEDs |
-| `host/test_app.c` | 15 automated checks (safety fuzz, gap-out, ped-skip, anti-starvation, 10-min benchmarks) |
+| `host/test_app.c` | 23 automated checks (safety fuzz, gap-out, ped-skip, anti-starvation, 10-min benchmarks, sim validation) |
 | `tools/station/views/l19_traffic.py` | PC Station live intersection view + strip charts (`$TRAF`, `$SYS`) |
 | `PROPOSAL.md` | Week 1 proposal (requirements R1–R6, hardware map, fault demo) |
+| `SIMULATION_REPORT.md` | Member 1 simulation methodology, arrival/discharge tables & fairness results |
 | `TEAM_TASKS.md` | 4-member task division, milestones, and GitHub collaboration guide |
 
 ## Controls & Shell Commands
@@ -28,9 +29,9 @@ The system simulates vehicle (`N-S`, `E-W`) and pedestrian demand at a 4-way int
 - **Stick Press SEL (`s`)**: Pedestrian crosswalk request button
 - **Joystick Up (`up`)**: Spawn +2 N-S vehicles
 - **Joystick Right (`right`)**: Spawn +2 E-W vehicles
-- **Joystick Down (`down`)**: Cycle scenario (`BAL` -> `ASYM` -> `PED`)
+- **Joystick Down (`down`)**: Cycle scenario (`BAL` -> `ASYM` -> `PED` -> `RUSH`)
 - **Knob (`1`..`5`)**: Arrival demand intensity (`0..1000`)
-- **Shell**: `stats`, `health`, `scan`, `cmp`, `mode fixed|adaptive`, `scen bal|asym|ped`, `spawn ns|ew|ped`, `hang <task>`, `spin <task>`, `quiet`, `loud`, `reset`
+- **Shell**: `stats`, `health`, `scan`, `cmp`, `mode fixed|adaptive`, `scen bal|asym|ped|rush`, `spawn ns|ew|ped`, `hang <task>`, `spin <task>`, `quiet`, `loud`, `reset`
 
 ## Build & Run
 

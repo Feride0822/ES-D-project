@@ -36,7 +36,7 @@ void view_menu(int selected)
     oled_clear();
     oled_text(0, 0, "LINE FOLLOWER  L15", OLED_ON);
     for (int i = 0; i < TRACK_COUNT; i++) {
-        oled_printf(0, 12 + 10 * i, "%c%d %-8s %s", i == selected ? '>' : ' ',
+        oled_printf(0, 9 + 8 * i, "%c%d %-8s %s", i == selected ? '>' : ' ',
                     i + 1, track_name(i), track_level(i));
     }
     oled_text(0, 56, "joy:pick  A:go", OLED_ON);

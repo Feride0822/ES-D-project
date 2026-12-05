@@ -24,7 +24,7 @@ PC to measure everything this README quotes.
 | `control.h` | **the contract**: `sensors_t`, `actuators_t`, `control_step()`, the tunable gains |
 | `control.c` | **the student's file**: weighted-average line position, PID, corner slow-down, gap / overshoot / crossing handling |
 | `world.c`, `world.h` | the robot and the judge: motors (τ 40 ms, 8 m/s²), friction circle (0.7 g), encoders, sensor synthesis with ambient and noise, laps, DNF |
-| `track.c`, `track.h` | four tracks as turtle programs (OVAL, S-BENDS, HAIRPINS, FIGURE-8 with a crossing and a gap), built into ≤ 1 mm polylines |
+| `track.c`, `track.h` | six tracks as turtle programs (FLOWER: five petals, OVAL, S-BENDS, HAIRPINS, FIGURE-8 with a crossing and a gap, GAUNTLET: zigzag, dashed tape, square chicane), built into ≤ 1 mm polylines |
 | `view.c`, `view.h` | the OLED: track drawn once, robot as an XOR triangle, lap times, sensor bars |
 | `Main.c` | five RTOS tasks, the shared-data rules, `$LINE`/`$LAP` telemetry, the shell, on-chip cycle counting, the station's keys (`$KEY`) and OLED mirror (`$FB`) |
 | `build.bat` | `LIBS=retarget os uart proto i2c oled adc pad beep keys kbd mirror` - the last three are the station's keyboard and OLED mirror |
@@ -61,7 +61,7 @@ stick, `a` = A, `b`/`p` = B, `s` = SEL, `1`-`5` = knob, `-`/`+` = knob -/+ 50
 (100 mm/s), `?` = the list. `quiet` / `loud` in the station's command line.
 
 `$LINE` grew eleven fields **at the end** for that map - true `x`, `y` (mm),
-heading (degrees, 0 = east, + = anticlockwise), track 1-4, and the seven
+heading (degrees, 0 = east, + = anticlockwise), track 1-6, and the seven
 readings, rightmost first - so the first eight, and `host.py --chart LINE,3`,
 are unchanged; `leaderboard.py` reads only `$LAP`. The track shapes are
 **not** sent: the view rebuilds them from a copy of `track.c`'s turtle

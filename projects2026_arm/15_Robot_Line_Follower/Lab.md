@@ -275,9 +275,9 @@ Put back `ambient 0`, `thr 300`.
 **Do this:** in a terminal in this folder:
 
 ```
-host\run.bat race 2 700 20 0
-host\run.bat race 2 700 20 1
-host\run.bat ascii 4
+host\run.bat race 3 700 20 0
+host\run.bat race 3 700 20 1
+host\run.bat ascii 5
 ```
 
 The first two are Part 3 again — S-BENDS, knob 700, kp 20, kd 0 then 1 —
@@ -302,7 +302,7 @@ with every lap printed. The third draws the OLED as text.
 
 Pick one:
 
-- **Design a track.** Add a fifth entry to `track.c` as turtle commands
+- **Design a track.** Add another entry to `track.c` as turtle commands
   (straights in mm, arcs as radius and degrees, `gap = 1` for no tape), bump
   `TRACK_COUNT`, and make it close: `host\run.bat` test 1 must say
   `closure miss 0.00 mm`. Keep it inside a 2:1 box and under 127 segments.

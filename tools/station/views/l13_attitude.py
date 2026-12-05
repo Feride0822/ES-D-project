@@ -31,6 +31,7 @@ down, pitch > 0 = nose up.  Motors: M0 FL, M1 FR, M2 RR, M3 RL.
 """
 
 import math
+import random
 import time
 from collections import deque
 
@@ -59,6 +60,16 @@ RING_NEXT, RING_LATER, RING_DONE = "#ffb454", "#5ec4ff", "#4caf50"
 TRAIL = "#7fdbca"
 BODY = "#3a4250"
 NOSE = "#ff7043"
+
+# ---- lights: drawn by the station only, the board knows nothing of them ----
+NAV_LEFT, NAV_RIGHT = "#ff3b3b", "#3bff6a"   # like an aircraft: red on the left, green on the right
+STROBE, STANDBY = "#ffffff", "#ffb300"       # tail strobe when armed, amber blink when disarmed
+RING_BULBS = 12                               # bulbs around each ring
+FLASH_S = 0.8                                 # a ring flashes white this long after you fly through it
+
+# ---- the finish: an arch round the last ring, and a party when you get there
+PARTY_S = 8.0                                 # confetti and fireworks last this long
+PARTY = ("#ff5252", "#ffd740", "#69f0ae", "#40c4ff", "#e040fb", "#ffab40", "#ffffff")
 
 # ---- the race (station physics, not the board's) ---------------------------
 G = 9.81
@@ -130,6 +141,9 @@ class Race:
         self.trail = deque()                 # (board ms, (x, y, z))
         self.crash_until = None
         self.note = None                     # ("missed ring 3", until wall time)
+        self.passed = None                   # (ring index, wall time) of the last ring flown through
+        self.finished_at = None              # wall time the last ring was flown through
+        self.new_best = False
 
     def elapsed(self):
         if self.finished is not None:
@@ -190,10 +204,13 @@ class Race:
         off = s3.sub(hit, c)
         miss = math.sqrt(max(0.0, s3.dot(off, off) - s3.dot(off, n) ** 2))
         if miss <= RING_R:
+            self.passed = (self.next, now)       # the ring's lights flash white
             self.next += 1
             if self.next == len(self.rings):
                 self.finished = self.elapsed()
-                if self.best is None or self.finished < self.best:
+                self.finished_at = now               # wall time: the celebration starts
+                self.new_best = self.best is None or self.finished < self.best
+                if self.new_best:
                     self.best = self.finished
         else:
             self.note = (f"missed ring {self.next + 1} by {miss - RING_R:.1f} m - go round", now + 2.5)
@@ -238,6 +255,9 @@ class Attitude(View):
         self.cam_pos = None
         self.spin = [0.0, 0.0, 0.0, 0.0]     # propeller blade angles, radians
         self.t_draw = time.monotonic()
+        self.party_for = None                # the finish (wall time) the party below belongs to
+        self.confetti = []                   # [x, y, vx, vy, colour, size, phase] in pixels
+        self.bursts = []                     # [start offset s, x 0..1, y 0..1, colour]
 
     # ---- what the board sends ----------------------------------------------
     def frame(self, name, f, t):
@@ -465,11 +485,66 @@ class Attitude(View):
             if nxt:
                 c.create_line(*run, fill="#5a3500", width=width + 4)
             c.create_line(*run, fill=col, width=width)
+        self._ring_lights(i, centre, u, done, nxt)
         if not done and depth < 60:
             top = cam.project(s3.add(centre, (0, 0, RING_R + 0.35)))
             if top:
                 size = max(8, min(28, int(cam.f * 0.32 / depth)))
                 c.create_text(top[0], top[1], text=str(i + 1), fill=col, font=("Consolas", size, "bold"))
+
+    def _bulb(self, p, col, radius_m, on=1.0):
+        """One light at world point p: a soft halo and a bright core.  on = 0..1
+        dims it toward an unlit bulb.  Tk has no transparency, so the halo is
+        a ring of the colour blended toward the dark, not a real glow."""
+        q = self.cam.project(p)
+        if q is None:
+            return
+        r = min(7.0, self.cam.f * radius_m / q[2])    # capped: a ring just passed is close to the camera
+        if r < 0.8:                                    # too far away to see
+            return
+        r = max(1.2, r)
+        core = s3.blend("#20242a", col, 0.25 + 0.75 * on)
+        if on > 0.5 and r >= 2.5:                      # lit, and near enough: a halo around it
+            h = r * 2.2
+            self.c.create_oval(q[0] - h, q[1] - h, q[0] + h, q[1] + h,
+                               outline=s3.blend("#000000", col, 0.45), width=max(1, int(r / 2)))
+        self.c.create_oval(q[0] - r, q[1] - r, q[0] + r, q[1] + r, fill=core, outline="")
+
+    def _ring_lights(self, i, centre, u, done, nxt):
+        """Bulbs round a ring: the next one chases, flown-through ones glow
+        green, later ones twinkle blue; the ring just passed flashes white."""
+        now = time.monotonic()
+        passed = self.race.passed
+        flash = passed is not None and passed[0] == i and now - passed[1] < FLASH_S
+        bulbs = s3.circle(centre, u, (0.0, 0.0, 1.0), RING_R, RING_BULBS)[:-1]   # last = first, closed
+        for k, p in enumerate(bulbs):
+            if flash:                                  # blink white 4 times a second
+                self._bulb(p, STROBE, 0.07, 1.0 if int(now * 8) % 2 == 0 else 0.2)
+            elif nxt:                                  # a lit band running round the ring
+                head = (now * 10.0) % RING_BULBS
+                d = (head - k) % RING_BULBS
+                self._bulb(p, RING_NEXT, 0.07, max(0.15, 1.0 - d / 4.0))
+            elif done:
+                self._bulb(p, RING_DONE, 0.05, 1.0)
+            else:                                      # each bulb on its own slow twinkle
+                self._bulb(p, RING_LATER, 0.045, 0.35 + 0.3 * math.sin(now * 2.0 + k * 1.7 + i))
+
+    def _drone_lights(self, W):
+        """Navigation lights on the quad.  W maps a body point to the world."""
+        now = time.monotonic()
+        crashing = self.race.crash_until is not None
+        for sx, sy in SPOTS:                           # arm tips, just outside the props
+            tip = W((sx * (ARM_A + 0.2), sy * ARM_A, 0.02))
+            if crashing:
+                self._bulb(tip, ALARM, 0.05, 1.0 if int(now * 6) % 2 == 0 else 0.1)
+            else:
+                self._bulb(tip, NAV_LEFT if sx < 0 else NAV_RIGHT, 0.045, 1.0)
+        tail, top = W((0.0, -0.19, 0.05)), W((0.0, 0.0, 0.08))
+        if self.armed:                                 # a double flash every 1.2 s, like an aircraft
+            ph = now % 1.2
+            self._bulb(tail, STROBE, 0.06, 1.0 if ph < 0.06 or 0.18 < ph < 0.24 else 0.0)
+        else:                                          # standby: a slow amber blink
+            self._bulb(top, STANDBY, 0.05, 1.0 if now % 1.0 < 0.5 else 0.15)
 
     def _drone(self, pos, roll, pitch, ghost=None):
         """The quad at pos.  ghost = (roll, pitch) of the estimate: drawn as a
@@ -524,6 +599,7 @@ class Attitude(View):
                 seg = cam.segment(s3.sub(hub, d), s3.add(hub, d))
                 if seg:
                     c.create_line(*seg[:4], fill="#e8eef4", width=max(1, lw - 1))
+        self._drone_lights(W)
         if ghost:
             Rg = s3.attitude(*ghost)
             gx, gy = Rg((1, 0, 0)), Rg((0, 1, 0))
@@ -559,6 +635,115 @@ class Attitude(View):
             for run in cam.polyline(seg):
                 c.create_line(*run, fill=s3.blend("#1d3a37", TRAIL, (k + 1) / chunks), width=1 + k // 2)
 
+    def _checkers(self, corner, across, up, cols, rows, cell_a, cell_u, dark="#111111", light="#f5f5f5"):
+        """A chequered patch in 3D: cols x rows cells from corner, along the
+        unit vectors across and up, each cell cell_a by cell_u metres."""
+        c, cam = self.c, self.cam
+        for j in range(rows):
+            for k in range(cols):
+                p0 = s3.add(corner, s3.add(s3.mul(across, k * cell_a), s3.mul(up, j * cell_u)))
+                quad = (p0, s3.add(p0, s3.mul(across, cell_a)),
+                        s3.add(p0, s3.add(s3.mul(across, cell_a), s3.mul(up, cell_u))), s3.add(p0, s3.mul(up, cell_u)))
+                pts = [cam.project(p) for p in quad]
+                if all(pts):
+                    c.create_polygon(*[v for q in pts for v in q[:2]], outline="",
+                                     fill=dark if (j + k) % 2 == 0 else light)
+
+    def _finish_arch(self):
+        """A FINISH arch round the last ring: two posts, a chequered banner, a
+        red sign, and a chequered line on the ground beneath."""
+        c, cam = self.c, self.cam
+        centre, n = self.race.rings[-1]
+        u = s3.norm((-n[1], n[0], 0.0))               # sideways, across the course
+        half, top = 1.8, ALT + RING_R + 1.0           # m: posts either side, banner above the ring
+        base = (centre[0], centre[1], 0.0)
+        q = cam.project(base)
+        if q is None or q[2] > 70:                    # behind us, or too far to matter
+            return
+        # the line on the ground: 12 x 2 squares across the course
+        self._checkers(s3.add(s3.add(base, s3.mul(u, -half)), s3.mul(n, -0.3)), u, n, 12, 2, 2 * half / 12, 0.3)
+        # the posts
+        for side in (-1, 1):
+            foot = s3.add(base, s3.mul(u, side * half))
+            seg = cam.segment(foot, s3.add(foot, (0, 0, top)))
+            if seg:
+                c.create_line(*seg[:4], fill="#d0d6dc", width=max(2, min(12, int(cam.f * 0.09 / seg[4]))))   # capped: up close a post would fill the view
+        # the banner: a chequered strip on top, the red sign under it
+        left = s3.add(base, s3.mul(u, -half))
+        self._checkers(s3.add(left, (0, 0, top - 0.3)), u, (0, 0, 1), 12, 2, 2 * half / 12, 0.15)
+        sign = [cam.project(s3.add(left, p)) for p in
+                ((0, 0, top - 0.9), s3.add(s3.mul(u, 2 * half), (0, 0, top - 0.9)),
+                 s3.add(s3.mul(u, 2 * half), (0, 0, top - 0.3)), (0, 0, top - 0.3))]
+        if all(sign):
+            c.create_polygon(*[v for p in sign for v in p[:2]], fill="#c62828", outline="#ffffff", width=2)
+            mid = cam.project(s3.add(base, (0, 0, top - 0.6)))
+            if mid:
+                size = max(8, min(40, int(cam.f * 0.4 / mid[2])))
+                c.create_text(mid[0], mid[1], text="FINISH", fill="#ffffff", font=("Consolas", size, "bold"))
+
+    def _celebrate(self, x0, y0, w, h):
+        """Confetti, fireworks and a congratulations card when the last ring is
+        flown through.  All of it is the station's: the board just flew."""
+        race, c = self.race, self.c
+        if race.finished_at is None or race.finished is None:
+            return
+        now = time.monotonic()
+        e = now - race.finished_at
+        if self.party_for != race.finished_at:        # a new finish: start a new party
+            self.party_for, self.t_party = race.finished_at, now
+            rnd = random.Random()
+            self.confetti = [[rnd.uniform(0, w), rnd.uniform(-h, 0), rnd.uniform(-40, 40), rnd.uniform(90, 220),
+                              rnd.choice(PARTY), rnd.uniform(4, 9), rnd.uniform(0, 6.3)] for _ in range(170)]
+            self.bursts = [[k * 0.65 + rnd.uniform(0, 0.3), rnd.uniform(0.15, 0.85), rnd.uniform(0.12, 0.45),
+                            rnd.choice(PARTY)] for k in range(11)]
+            try:
+                c.bell()                              # the PC's alert sound: you made it
+            except Exception:
+                pass
+        dt, self.t_party = max(0.0, min(0.1, now - self.t_party)), now
+
+        if e < PARTY_S:
+            # fireworks: each burst a ring of sparks that grows and fades
+            for start, fx, fy, col in self.bursts:
+                a = e - start
+                if not 0.0 <= a < 1.3:
+                    continue
+                cx, cy = x0 + fx * w, y0 + fy * h
+                rad = min(w, h) * 0.17 * (1.0 - math.exp(-a * 3.0))
+                fade = s3.blend(col, "#0b1a2e", min(1.0, a / 1.3))
+                for s in range(18):
+                    ang = s * 2 * math.pi / 18
+                    sx, sy = cx + rad * math.cos(ang), cy + rad * math.sin(ang) + 25 * a * a   # sparks sag
+                    r = max(1.5, 4.0 * (1.0 - a / 1.3))
+                    c.create_oval(sx - r, sy - r, sx + r, sy + r, fill=fade, outline="")
+            # confetti: falls, sways and flips
+            for p in self.confetti:
+                p[0] += (p[2] + 30 * math.sin(e * 3 + p[6])) * dt
+                p[1] += p[3] * dt
+                p[6] += dt * 6
+                if not (0 <= p[0] <= w and 0 <= p[1] <= h):
+                    continue
+                px, py, sz = x0 + p[0], y0 + p[1], p[5]
+                half_w = max(1.0, sz * abs(math.cos(p[6])))   # a flat piece turning over
+                c.create_rectangle(px - half_w, py - sz * 0.5, px + half_w, py + sz * 0.5, fill=p[4], outline="")
+
+        # the card: large for the party, then it stays until the next run
+        fbig, fmid = self.fnt(30, bold=True), self.fnt(17, bold=True)
+        cy = y0 + h * 0.30
+        cw, ch = w * 0.36, fbig[1] * 3.4
+        c.create_rectangle(x0 + w / 2 - cw, cy - ch, x0 + w / 2 + cw, cy + ch, fill="#14202c",
+                           outline="#ffd740", width=4)
+        c.create_text(x0 + w / 2, cy - fbig[1] * 1.6, text="★ CONGRATULATIONS! ★",
+                      fill="#ffd740", font=fbig)
+        c.create_text(x0 + w / 2, cy + fbig[1] * 0.2, text=f"all {len(race.rings)} rings in {race.finished:.2f} s",
+                      fill="#ffffff", font=fmid)
+        if race.new_best:
+            pulse = s3.blend("#ffd740", "#ff5252", 0.5 + 0.5 * math.sin(now * 8))
+            c.create_text(x0 + w / 2, cy + fbig[1] * 1.9, text="NEW BEST!", fill=pulse, font=fbig)
+        else:
+            c.create_text(x0 + w / 2, cy + fbig[1] * 1.9, text=f"best {race.best:.2f} s - try again!",
+                          fill=RING_DONE, font=fmid)
+
     def _scene(self, x0, y0, w, h):
         c, race, cam = self.c, self.race, self.cam
         now = time.monotonic()
@@ -576,6 +761,7 @@ class Attitude(View):
             self.spin[i] += dt * (4.0 + 50.0 * pct) * (1 if i in (0, 2) else -1)
 
         self._ground(x0, y0, w, h)
+        self._finish_arch()
         self._shadow(pos)
         self._trail()
         dd = s3.dot(s3.sub(pos, cam.pos), cam.fwd)
@@ -623,6 +809,7 @@ class Attitude(View):
             c.create_rectangle(x0 + w * 0.10, my - fm[1] * 2.0, x0 + w * 0.90, my + fm[1] * 2.0, fill=msg[1],
                                outline="")
             c.create_text(x0 + w / 2, my, text=msg[0], fill="#ffffff", font=fm, width=w * 0.76, justify="center")
+        self._celebrate(x0, y0, w, h)
 
         # the small horizon, bottom left; the honesty line, bottom right
         s = max(90, int(min(w, h) * 0.26))

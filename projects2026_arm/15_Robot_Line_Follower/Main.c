@@ -329,7 +329,7 @@ static void task_ui(void *arg)
          * at the END for the station's map, so anything that counts fields
          * from the front (host.py --chart LINE,3) reads what it always did.
          * x, y in mm and heading in degrees (0 = east, + = anticlockwise) are
-         * the world's TRUTH - the controller never sees them.  track is 1..4;
+         * the world's TRUTH - the controller never sees them.  track is 1..6;
          * line 0..6 are the readings the controller does see, rightmost first. */
         if (telemetry && w.state == W_RUN && ++tick % 5u == 0u) {
             actuators_t a;

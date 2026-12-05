@@ -244,14 +244,17 @@ int fc_mission_start(void)
     return FC_OK;
 }
 
-/* The mission button A flies when no host has sent one: five waypoints, a
- * climb and a descent, legs at every angle to the wind.  host/default.mission
- * is the same mission as a text file. */
+/* The mission button A flies when no host has sent one: a five-pointed
+ * star, 34 m tips and 12 m inner corners, alternately at 8 m and 6 m, and
+ * back to the top tip to close it - legs at every angle to the wind.
+ * host/default.mission is the same mission as a text file. */
 void fc_mission_default(void)
 {
     static const int16_t dm[][3] = {          /* x, y, alt in decimetres       */
-        {  200,    0,  60 }, {  250, 200,  80 }, {    0, 300, 100 },
-        { -200,  150,  80 }, { -150, -100, 60 },
+        {    0,  340,  80 }, {  -71,   97,  60 }, { -323,  105,  80 },
+        { -114,  -37,  60 }, { -200, -275,  80 }, {    0, -120,  60 },
+        {  200, -275,  80 }, {  114,  -37,  60 }, {  323,  105,  80 },
+        {   71,   97,  60 }, {    0,  340,  80 },
     };
     fc_mission_clear();
     for (uint8_t i = 0; i < sizeof dm / sizeof dm[0]; i++) {

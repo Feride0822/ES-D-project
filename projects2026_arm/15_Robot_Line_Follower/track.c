@@ -1,10 +1,12 @@
 /*
- * track.c - four tracks, from easy to expert, written as turtle commands
+ * track.c - six tracks, written as turtle commands
  *
- *   1 OVAL      two straights, two 400 mm half-circles       easy
- *   2 S-BENDS   an oval with an S-bend in each straight      medium
- *   3 HAIRPINS  a serpentine: three 120 mm U-turns           hard
- *   4 FIGURE-8  two 270-degree loops, a crossing, a gap      expert
+ *   1 FLOWER    five round petals, a reverse bend between each  medium
+ *   2 OVAL      two straights, two 400 mm half-circles       easy
+ *   3 S-BENDS   an oval with an S-bend in each straight      medium
+ *   4 HAIRPINS  a serpentine: three 120 mm U-turns           hard
+ *   5 FIGURE-8  two 270-degree loops, a crossing, a gap      expert
+ *   6 GAUNTLET  zigzag, dashed tape, a square chicane         master
  *
  * Every track fits a 2:1 box (the OLED's shape) and is CLOSED: the turtle
  * ends where it started, pointing the same way.  host/sitl.c prints how far
@@ -33,12 +35,22 @@ typedef struct {
     const turtle_t *cmd;
 } track_def_t;
 
-/* 1 OVAL - start mid-way along the bottom straight, heading east. */
+/* 1 FLOWER - five petals.  Each petal is a 240-degree arc to the LEFT on
+ * R = 100;  */
+static const turtle_t flower[] = {
+    { 100, 240, 0 }, { 60, -168, 0 },
+    { 100, 240, 0 }, { 60, -168, 0 },
+    { 100, 240, 0 }, { 60, -168, 0 },
+    { 100, 240, 0 }, { 60, -168, 0 },
+    { 100, 240, 0 }, { 60, -168, 0 },
+};
+
+/* 2 OVAL - start mid-way along the bottom straight, heading east. */
 static const turtle_t oval[] = {
     { 600, 0, 0 }, { 400, 180, 0 }, { 1200, 0, 0 }, { 400, 180, 0 }, { 600, 0, 0 },
 };
 
-/* 2 S-BENDS - each straight carries a wiggle: +60, -120, +60 on 220 mm.
+/* 3 S-BENDS - each straight carries a wiggle: +60, -120, +60 on 220 mm.
  * A wiggle ends on the line it started on, pointing the same way, so the
  * oval still closes.  The top run is the bottom run turned through 180. */
 static const turtle_t sbends[] = {
@@ -48,7 +60,7 @@ static const turtle_t sbends[] = {
     { 350, 180, 0 },
 };
 
-/* 3 HAIRPINS - a serpentine.  East 1500, U-turn left, west 1000, U-turn
+/* 4 HAIRPINS - a serpentine.  East 1500, U-turn left, west 1000, U-turn
  * RIGHT, east 1000, U-turn left, west 1500, then two 90s down the left side.
  * Worked through by hand in the comments of host/sitl.c's closure test. */
 static const turtle_t hairpins[] = {
@@ -57,7 +69,7 @@ static const turtle_t hairpins[] = {
     { 320, 0, 0 },  { 200, 90, 0 },  { 750, 0, 0 },
 };
 
-/* 4 FIGURE-8 - R = 420.  Out of the crossing at 45 degrees, a 270-degree
+/* 5 FIGURE-8 - R = 420.  Out of the crossing at 45 degrees, a 270-degree
  * loop to the RIGHT, back through the crossing at 90 degrees to the way in,
  * a 270-degree loop to the LEFT, home.  The diagonal back carries a 126 mm
  * GAP in the tape, before the crossing.  Straight lengths: R/2, then
@@ -68,11 +80,24 @@ static const turtle_t fig8[] = {
     { 420, 270, 0 }, { 630, 0, 0 },
 };
 
+
+static const turtle_t gauntlet[] = {
+    { 150, 0, 0 },
+    { 100, 60, 0 }, { 100, -120, 0 }, { 100, 120, 0 }, { 100, -120, 0 }, { 100, 60, 0 },
+    { 150, 0, 0 }, { 150, 90, 0 },
+    { 60, 0, 0 }, { 60, 0, 1 }, { 60, 0, 0 }, { 60, 0, 1 }, { 60, 0, 0 }, { 60, 0, 1 }, { 60, 0, 0 },
+    { 150, 90, 0 }, { 150, 0, 0 },
+    { 60, -90, 0 }, { 100, 0, 0 }, { 60, 90, 0 }, { 250, 0, 0 }, { 60, 90, 0 }, { 100, 0, 0 }, { 60, -90, 0 },
+    { 1000, 0, 0 }, { 150, 90, 0 }, { 420, 0, 0 }, { 150, 90, 0 }, { 647, 0, 0 },
+};
+
 static const track_def_t defs[TRACK_COUNT] = {
+    { "FLOWER",   "medium", 0.0f,   0.0f,   0.0f,  0, sizeof flower / sizeof flower[0],     flower },
     { "OVAL",     "easy",   0.0f,   0.0f,   0.0f,  0, sizeof oval / sizeof oval[0],         oval },
     { "S-BENDS",  "medium", 0.0f,   0.0f,   0.0f,  0, sizeof sbends / sizeof sbends[0],     sbends },
     { "HAIRPINS", "hard",   0.0f,   0.0f,   0.0f,  0, sizeof hairpins / sizeof hairpins[0], hairpins },
     { "FIGURE-8", "expert", 148.49f, 148.49f, 45.0f, 1, sizeof fig8 / sizeof fig8[0],       fig8 },
+    { "GAUNTLET", "master", 0.0f,   0.0f,   0.0f,  0, sizeof gauntlet / sizeof gauntlet[0], gauntlet },
 };
 
 const char *track_name(int id)  { return defs[id % TRACK_COUNT].name; }

@@ -9,17 +9,20 @@
 
 #include <stdint.h>
 
-#define SIM_MAX_QUEUE  20u
+#define SIM_MAX_QUEUE     20u
+#define SIM_RUSH_CYCLE_MS 120000u  /* 2-minute repeating rush-hour cycle */
 
 typedef enum {
-    SCEN_BALANCED = 0,   /* equal N-S and E-W vehicle arrivals, light peds */
-    SCEN_ASYM_NS  = 1,   /* heavy N-S arterial vs light E-W side street    */
+    SCEN_BALANCED  = 0,  /* equal N-S and E-W vehicle arrivals, light peds */
+    SCEN_ASYM_NS   = 1,  /* heavy N-S arterial vs light E-W side street    */
     SCEN_PED_HEAVY = 2,  /* moderate vehicles with frequent pedestrians    */
+    SCEN_RUSH_PEAK = 3,  /* time-varying surge rotating N-S, E-W, and Ped  */
     SCEN_COUNT
 } sim_scenario_t;
 
 typedef struct {
     uint32_t rng;
+    uint32_t sim_time_ms;        /* elapsed simulation time (for RUSH)     */
     uint8_t  scenario;
     uint16_t demand_knob;        /* 0..1000 scaling arrival rates          */
 
@@ -30,14 +33,29 @@ typedef struct {
     uint32_t age_ew_ms;          /* time front E-W vehicle has waited      */
     uint32_t age_ped_ms;         /* time front pedestrian has waited       */
 
-    uint32_t arrived_veh;
+    uint32_t arrived_ns;         /* per-axis arrival counts                */
+    uint32_t arrived_ew;
+    uint32_t arrived_veh;        /* invariant: arrived_ns + arrived_ew     */
     uint32_t arrived_ped;
-    uint32_t served_veh;
+
+    uint32_t served_ns;          /* per-axis served counts                 */
+    uint32_t served_ew;
+    uint32_t served_veh;         /* invariant: served_ns + served_ew       */
     uint32_t served_ped;
 
-    uint64_t total_veh_wait_ms;
+    uint32_t dropped_ns;         /* arrivals dropped when queue == MAX     */
+    uint32_t dropped_ew;
+    uint32_t dropped_ped;
+
+    uint64_t total_ns_wait_ms;   /* 64-bit wait-time integrals (never wrap)*/
+    uint64_t total_ew_wait_ms;
+    uint64_t total_veh_wait_ms;  /* invariant: total_ns + total_ew         */
     uint64_t total_ped_wait_ms;
-    uint32_t max_wait_ms;
+
+    uint32_t max_ns_wait_ms;
+    uint32_t max_ew_wait_ms;
+    uint32_t max_ped_wait_ms;
+    uint32_t max_wait_ms;        /* overall max across all three axes      */
 
     uint32_t disch_ns_ms;        /* discharge timers while green/walk      */
     uint32_t disch_ew_ms;
@@ -55,6 +73,12 @@ void     sim_add_ped(sim_t *sim, uint8_t count);
 void     sim_step(sim_t *sim, uint32_t dt_ms,
                   int ns_green, int ew_green, int ped_walk);
 
+/* Query active arrival rates (mHz = arrivals per 1000 s) after knob scaling. */
+void     sim_get_rates_mhz(const sim_t *sim,
+                           uint32_t *ns_mhz, uint32_t *ew_mhz, uint32_t *ped_mhz);
+
+uint32_t sim_avg_ns_wait_ms(const sim_t *sim);
+uint32_t sim_avg_ew_wait_ms(const sim_t *sim);
 uint32_t sim_avg_veh_wait_ms(const sim_t *sim);
 uint32_t sim_avg_ped_wait_ms(const sim_t *sim);
 uint32_t sim_avg_all_wait_ms(const sim_t *sim);

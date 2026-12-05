@@ -1,5 +1,7 @@
 # default.mission - the mission button A flies, as a text file.
-# The same five waypoints as fc_mission_default() in flight.c.
+# The same star as fc_mission_default() in flight.c: five tips 34 m from
+# home at 8 m, five inner corners 12 m from home at 6 m, and back to the
+# top tip to close the shape.
 #
 #   wp    X  Y  ALT      metres: east, north, up - home is 0 0
 #   param NAME VALUE     any $PARAM the drone knows (integer, see Slide 18)
@@ -10,8 +12,14 @@
 param CRUISE 400        # cm/s - 4 m/s along each leg
 param ACCEPT 100        # cm   - a waypoint counts as reached within 1 m
 
-wp   20.0    0.0    6.0
-wp   25.0   20.0    8.0
-wp    0.0   30.0   10.0
-wp  -20.0   15.0    8.0
-wp  -15.0  -10.0    6.0
+wp    0.0   34.0   8.0     # top tip
+wp   -7.1    9.7   6.0
+wp  -32.3   10.5   8.0     # left tip
+wp  -11.4   -3.7   6.0
+wp  -20.0  -27.5   8.0     # lower-left tip
+wp    0.0  -12.0   6.0
+wp   20.0  -27.5   8.0     # lower-right tip
+wp   11.4   -3.7   6.0
+wp   32.3   10.5   8.0     # right tip
+wp    7.1    9.7   6.0
+wp    0.0   34.0   8.0     # top tip again: the star is closed

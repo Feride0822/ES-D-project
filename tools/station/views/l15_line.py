@@ -17,7 +17,7 @@ The firmware sends (Main.c, task_ui; 10 Hz while racing, `quiet` stops it):
   speed      the robot's real speed over the ground, mm/s
   s          distance along the track, mm;   slip  1 while the tyres slide
   x, y       axle centre, mm (truth);   heading  degrees, 0 = east, + = anticlockwise
-  track      1..4;   line 0..6  reflectance 0..1000, 1000 = tape, line 0 = RIGHTMOST
+  track      1..6;   line 0..6  reflectance 0..1000, 1000 = tape, line 0 = RIGHTMOST
 
 Frames from before the last eight fields were added (8 fields) still chart;
 the map then has nothing to draw.
@@ -37,21 +37,32 @@ from .base import BG, COLOURS, DIM, FG, FONT, FONT_BIG, GRID, Strip, View, num
 # (mm, deg, gap): deg == 0 is a straight of mm; else an arc of radius mm turning
 # deg degrees, + = left.  (name, x0, y0, heading0 in degrees, commands)
 TRACKS = {
-    1: ("OVAL", 0.0, 0.0, 0.0, [
+    1: ("FLOWER", 0.0, 0.0, 0.0, [
+        (100, 240, 0), (60, -168, 0), (100, 240, 0), (60, -168, 0), (100, 240, 0),
+        (60, -168, 0), (100, 240, 0), (60, -168, 0), (100, 240, 0), (60, -168, 0)]),
+    2: ("OVAL", 0.0, 0.0, 0.0, [
         (600, 0, 0), (400, 180, 0), (1200, 0, 0), (400, 180, 0), (600, 0, 0)]),
-    2: ("S-BENDS", 0.0, 0.0, 0.0, [
+    3: ("S-BENDS", 0.0, 0.0, 0.0, [
         (150, 0, 0), (220, 60, 0), (220, -120, 0), (220, 60, 0), (150, 0, 0),
         (350, 180, 0),
         (150, 0, 0), (220, 60, 0), (220, -120, 0), (220, 60, 0), (150, 0, 0),
         (350, 180, 0)]),
-    3: ("HAIRPINS", 0.0, 0.0, 0.0, [
+    4: ("HAIRPINS", 0.0, 0.0, 0.0, [
         (750, 0, 0), (120, 180, 0), (1000, 0, 0), (120, -180, 0),
         (1000, 0, 0), (120, 180, 0), (1500, 0, 0), (200, 90, 0),
         (320, 0, 0), (200, 90, 0), (750, 0, 0)]),
-    4: ("FIGURE-8", 148.49, 148.49, 45.0, [
+    5: ("FIGURE-8", 148.49, 148.49, 45.0, [
         (210, 0, 0), (420, -270, 0),
         (105, 0, 0), (126, 0, 1), (609, 0, 0),
         (420, 270, 0), (630, 0, 0)]),
+    6: ("GAUNTLET", 0.0, 0.0, 0.0, [
+        (150, 0, 0),
+        (100, 60, 0), (100, -120, 0), (100, 120, 0), (100, -120, 0), (100, 60, 0),
+        (150, 0, 0), (150, 90, 0),
+        (60, 0, 0), (60, 0, 1), (60, 0, 0), (60, 0, 1), (60, 0, 0), (60, 0, 1), (60, 0, 0),
+        (150, 90, 0), (150, 0, 0),
+        (60, -90, 0), (100, 0, 0), (60, 90, 0), (250, 0, 0), (60, 90, 0), (100, 0, 0), (60, -90, 0),
+        (1000, 0, 0), (150, 90, 0), (420, 0, 0), (150, 90, 0), (647, 0, 0)]),
 }
 TAPE_MM = 19.0                 # track.h: TAPE_HALF_MM 9.5
 WHEELBASE_MM = 100.0           # world.h: ROBOT_TRACK_MM

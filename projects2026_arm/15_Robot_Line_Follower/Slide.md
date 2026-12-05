@@ -307,7 +307,7 @@ this lesson configures it.
 
 | You do | It does |
 |---|---|
-| joystick up/down, **A** | pick one of four tracks: OVAL, S-BENDS, HAIRPINS, FIGURE-8 |
+| joystick up/down, **A** | pick one of six tracks: FLOWER, OVAL, S-BENDS, HAIRPINS, FIGURE-8, GAUNTLET |
 | **A** | lights out — the lap clock runs; **A** again: back to the line |
 | knob | speed on the straights, 0..2000 mm/s |
 | **B** | next track |
@@ -816,7 +816,7 @@ The track is drawn **once**. The robot is a triangle drawn with **XOR**:
 draw it again in the same place and it vanishes, restoring the tape under
 it. So a frame dirties the robot's one or two pages plus the two text rows.
 **Measured on the host** (test 9), racing with the display at 10 Hz: **448 to
-501 bytes per frame** on the four tracks, against 1032 for a full repaint.
+501 bytes per frame** on the six tracks, against 1032 for a full repaint.
 
 ---
 

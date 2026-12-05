@@ -203,9 +203,12 @@ static void test_anti_starvation(void)
 }
 
 /* Helper to run one mode head-to-head on identical seeded traffic */
+typedef struct {
+    uint32_t avg_all, avg_ns, avg_ew, avg_ped, max_wait, served;
+} bench_res_t;
+
 static void run_benchmark(ctrl_mode_t mode, sim_scenario_t scen, uint16_t knob,
-                          uint32_t duration_ms, uint32_t *avg_all_ms,
-                          uint32_t *avg_veh_ms, uint32_t *max_wait_ms, uint32_t *served)
+                          uint32_t duration_ms, bench_res_t *out)
 {
     sim_t sim;
     ctrl_t ctrl;
@@ -219,29 +222,33 @@ static void run_benchmark(ctrl_mode_t mode, sim_scenario_t scen, uint16_t knob,
                  ctrl.phase == PH_EW_GREEN,
                  ctrl.phase == PH_PED_WALK);
     }
-    *avg_all_ms  = sim_avg_all_wait_ms(&sim);
-    *avg_veh_ms  = sim_avg_veh_wait_ms(&sim);
-    *max_wait_ms = sim.max_wait_ms;
-    *served      = sim.served_veh + sim.served_ped;
+    out->avg_all  = sim_avg_all_wait_ms(&sim);
+    out->avg_ns   = sim_avg_ns_wait_ms(&sim);
+    out->avg_ew   = sim_avg_ew_wait_ms(&sim);
+    out->avg_ped  = sim_avg_ped_wait_ms(&sim);
+    out->max_wait = sim.max_wait_ms;
+    out->served   = sim.served_veh + sim.served_ped;
 }
 
 /* [5] Fixed vs Adaptive comparison benchmark */
 static void test_fixed_vs_adaptive(void)
 {
     printf("\n[5] comparison benchmark: Fixed vs Adaptive over 10 minutes (600 000 ms) per scenario\n");
-    const sim_scenario_t scens[] = { SCEN_BALANCED, SCEN_ASYM_NS, SCEN_PED_HEAVY };
-    const char *names[] = { "BALANCED  ", "ASYM N-S  ", "PED-HEAVY " };
-    for (int i = 0; i < 3; i++) {
-        uint32_t f_all, f_veh, f_max, f_srv;
-        uint32_t a_all, a_veh, a_max, a_srv;
-        run_benchmark(MODE_FIXED,    scens[i], 500u, 600000u, &f_all, &f_veh, &f_max, &f_srv);
-        run_benchmark(MODE_ADAPTIVE, scens[i], 500u, 600000u, &a_all, &a_veh, &a_max, &a_srv);
-        int32_t pct = f_all ? (int32_t)(((int64_t)f_all - (int64_t)a_all) * 100 / (int64_t)f_all) : 0;
-        CHECK(a_all < f_all,
-              "%s: Fixed avg=%5lu ms (veh=%5lu, max=%5lu, srv=%3lu) vs Adapt avg=%5lu ms (veh=%5lu, max=%5lu, srv=%3lu) -> %ld%% wait reduction",
+    const sim_scenario_t scens[] = { SCEN_BALANCED, SCEN_ASYM_NS, SCEN_PED_HEAVY, SCEN_RUSH_PEAK };
+    const char *names[] = { "BALANCED  ", "ASYM N-S  ", "PED-HEAVY ", "RUSH-PEAK " };
+    for (int i = 0; i < 4; i++) {
+        bench_res_t f, a;
+        run_benchmark(MODE_FIXED,    scens[i], 500u, 600000u, &f);
+        run_benchmark(MODE_ADAPTIVE, scens[i], 500u, 600000u, &a);
+        int32_t pct = f.avg_all ? (int32_t)(((int64_t)f.avg_all - (int64_t)a.avg_all) * 100 / (int64_t)f.avg_all) : 0;
+        CHECK(a.avg_all < f.avg_all,
+              "%s: Fixed=%5lu ms (NS=%5lu EW=%5lu PD=%5lu max=%6lu srv=%3lu) vs "
+              "Adapt=%5lu ms (NS=%5lu EW=%5lu PD=%5lu max=%6lu srv=%3lu) -> %ld%% cut",
               names[i],
-              (unsigned long)f_all, (unsigned long)f_veh, (unsigned long)f_max, (unsigned long)f_srv,
-              (unsigned long)a_all, (unsigned long)a_veh, (unsigned long)a_max, (unsigned long)a_srv,
+              (unsigned long)f.avg_all, (unsigned long)f.avg_ns, (unsigned long)f.avg_ew,
+              (unsigned long)f.avg_ped, (unsigned long)f.max_wait, (unsigned long)f.served,
+              (unsigned long)a.avg_all, (unsigned long)a.avg_ns, (unsigned long)a.avg_ew,
+              (unsigned long)a.avg_ped, (unsigned long)a.max_wait, (unsigned long)a.served,
               (long)pct);
     }
 }
@@ -335,6 +342,72 @@ static void test_health(void)
           (unsigned long)first_starve, (unsigned long)force_at);
 }
 
+/* [9] Member 1 simulator validation: rates, queue caps, invariants, 64-bit accumulators */
+static void test_sim_validation(void)
+{
+    printf("\n[9] simulation model: arrival rates, queue overflow, per-axis invariants & 64-bit safety\n");
+    sim_t sim;
+    uint32_t ns_r, ew_r, ped_r;
+
+    /* RUSH_PEAK rotates dominant demand every 40 s across its 120 s cycle */
+    sim_init(&sim, 1u, SCEN_RUSH_PEAK, 500u);
+    sim.sim_time_ms = 10000u;  sim_get_rates_mhz(&sim, &ns_r, &ew_r, &ped_r);
+    CHECK(ns_r == 460u && ew_r == 100u, "RUSH slot 0 (10s): NS=%lu mHz > EW=%lu mHz",
+          (unsigned long)ns_r, (unsigned long)ew_r);
+    sim.sim_time_ms = 50000u;  sim_get_rates_mhz(&sim, &ns_r, &ew_r, &ped_r);
+    CHECK(ew_r == 460u && ns_r == 100u, "RUSH slot 1 (50s): EW=%lu mHz > NS=%lu mHz",
+          (unsigned long)ew_r, (unsigned long)ns_r);
+    sim.sim_time_ms = 90000u;  sim_get_rates_mhz(&sim, &ns_r, &ew_r, &ped_r);
+    CHECK(ped_r == 180u && ns_r == 210u, "RUSH slot 2 (90s): Ped=%lu mHz surge",
+          (unsigned long)ped_r);
+
+    /* Queue capacity & overflow drops */
+    sim_init(&sim, 7u, SCEN_BALANCED, 0u);
+    sim_add_veh_ns(&sim, 25u);   /* q_ns starts at 2 -> space 18 -> 7 dropped */
+    sim_add_ped(&sim, 23u);      /* q_ped starts at 0 -> space 20 -> 3 dropped */
+    CHECK(sim.q_ns == SIM_MAX_QUEUE && sim.dropped_ns == 7u &&
+          sim.q_ped == SIM_MAX_QUEUE && sim.dropped_ped == 3u,
+          "queue cap=%u enforced (dropped_ns=%lu, dropped_ped=%lu)",
+          SIM_MAX_QUEUE, (unsigned long)sim.dropped_ns, (unsigned long)sim.dropped_ped);
+
+    /* 1-hour empirical arrival rate & per-axis accounting invariants */
+    sim_init(&sim, 123u, SCEN_ASYM_NS, 500u);
+    ctrl_t ctrl;
+    ctrl_init(&ctrl, MODE_ADAPTIVE);
+    for (uint32_t t = 0; t < 3600000u; t += APP_PERIOD_MS) {
+        ctrl_step(&ctrl, &sim, APP_PERIOD_MS);
+        sim_step(&sim, APP_PERIOD_MS,
+                 ctrl.phase == PH_NS_GREEN,
+                 ctrl.phase == PH_EW_GREEN,
+                 ctrl.phase == PH_PED_WALK);
+    }
+    /* Expected over 3600 s at 420 / 90 / 45 mHz: ~1512 NS, ~324 EW, ~162 Ped */
+    CHECK(sim.arrived_ns > 1300u && sim.arrived_ns < 1750u &&
+          sim.arrived_ew > 250u  && sim.arrived_ew < 400u,
+          "1h ASYM arrivals: NS=%lu (~1512), EW=%lu (~324), PED=%lu (~162)",
+          (unsigned long)sim.arrived_ns, (unsigned long)sim.arrived_ew,
+          (unsigned long)sim.arrived_ped);
+    CHECK(sim.arrived_ns + sim.arrived_ew == sim.arrived_veh &&
+          sim.served_ns  + sim.served_ew  == sim.served_veh &&
+          sim.total_ns_wait_ms + sim.total_ew_wait_ms == sim.total_veh_wait_ms,
+          "per-axis invariants hold (avg NS=%lu EW=%lu PED=%lu ms)",
+          (unsigned long)sim_avg_ns_wait_ms(&sim),
+          (unsigned long)sim_avg_ew_wait_ms(&sim),
+          (unsigned long)sim_avg_ped_wait_ms(&sim));
+
+    /* 64-bit accumulator overflow guard: push total_ns_wait_ms past UINT32_MAX */
+    sim_init(&sim, 1u, SCEN_BALANCED, 0u);
+    sim.q_ns = SIM_MAX_QUEUE;
+    for (uint32_t i = 0; i < 250000u; i++) {
+        /* 250 000 * 1000 ms * 20 cars = 5 000 000 000 > UINT32_MAX (4 294 967 295) */
+        sim.total_ns_wait_ms += (uint64_t)sim.q_ns * 1000u;
+    }
+    CHECK(sim.total_ns_wait_ms == 5000000000ULL &&
+          sim.total_ns_wait_ms > (uint64_t)UINT32_MAX,
+          "64-bit wait accumulator exceeded UINT32_MAX cleanly (%llu ms)",
+          (unsigned long long)sim.total_ns_wait_ms);
+}
+
 int main(void)
 {
     printf("host verification tests for \"%s\" (Adaptive Traffic Intersection)\n", APP_NAME);
@@ -346,6 +419,7 @@ int main(void)
     test_determinism();
     test_draw_and_telemetry();
     test_health();
+    test_sim_validation();
     printf("\n%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

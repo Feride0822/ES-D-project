@@ -28,7 +28,7 @@ PHASES = (
     "PED WALK",
     "PED CLEAR",
 )
-SCENARIOS = ("BALANCED", "ASYM N-S", "PED HEAVY")
+SCENARIOS = ("BALANCED", "ASYM N-S", "PED HEAVY", "RUSH PEAK")
 
 
 def ints(f, n):

@@ -100,6 +100,13 @@ static void cmd_cmp(void)
     say("compare: FIXED=%lu ms  ADAPT=%lu ms  (ped_skips=%lu, gap_outs=%lu)\n",
         (unsigned long)fix, (unsigned long)adp,
         (unsigned long)s->ctrl.ped_skips, (unsigned long)s->ctrl.gap_outs);
+    say("axes avg: NS=%lu ms  EW=%lu ms  PED=%lu ms  |  drops=(%lu,%lu,%lu)\n",
+        (unsigned long)sim_avg_ns_wait_ms(&s->sim),
+        (unsigned long)sim_avg_ew_wait_ms(&s->sim),
+        (unsigned long)sim_avg_ped_wait_ms(&s->sim),
+        (unsigned long)s->sim.dropped_ns,
+        (unsigned long)s->sim.dropped_ew,
+        (unsigned long)s->sim.dropped_ped);
     os_mutex_unlock(&app_lock);
 }
 
@@ -170,6 +177,10 @@ void task_shell(void *arg)
             os_mutex_lock(&app_lock); app_set_scenario(SCEN_PED_HEAVY); os_mutex_unlock(&app_lock);
             say("scenario: PEDESTRIAN HEAVY\n");
         }
+        else if (strcmp(line, "scen rush") == 0) {
+            os_mutex_lock(&app_lock); app_set_scenario(SCEN_RUSH_PEAK); os_mutex_unlock(&app_lock);
+            say("scenario: RUSH PEAK (120s cycle)\n");
+        }
         else if (strcmp(line, "spawn ns") == 0) {
             os_mutex_lock(&app_lock); app_spawn(3, 0, 0); os_mutex_unlock(&app_lock);
             say("spawned +3 N-S vehicles\n");
@@ -191,7 +202,7 @@ void task_shell(void *arg)
             os_delay(20);
             NVIC_SystemReset();
         } else {
-            say("commands: stats health scan cmp | mode <fixed|adaptive> | scen <bal|asym|ped> |\n"
+            say("commands: stats health scan cmp | mode <fixed|adaptive> | scen <bal|asym|ped|rush> |\n"
                 "          spawn <ns|ew|ped> | hang <task> | spin <task> | quiet | loud | reset\n");
         }
     }

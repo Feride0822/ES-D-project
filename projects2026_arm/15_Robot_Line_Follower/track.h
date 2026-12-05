@@ -14,7 +14,7 @@
 
 #include <stdint.h>
 
-#define TRACK_COUNT     4
+#define TRACK_COUNT     6
 #define TRACK_MAX_PTS   128
 #define TAPE_HALF_MM    9.5f     /* 19 mm electrical tape                      */
 
