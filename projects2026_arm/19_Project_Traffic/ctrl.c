@@ -1,192 +1,244 @@
 /*
- * ctrl.c - Fixed-time vs Adaptive demand-responsive signal controller.
+ * ctrl.c - Demand-responsive signal phases with clearance and safety guards.
  */
 #include "ctrl.h"
 
-static void enter_phase(ctrl_t *c, ctrl_phase_t ph, uint32_t target_ms)
+static uint32_t add_ms(uint32_t value, uint32_t delta)
 {
-    c->phase = (uint8_t)ph;
-    c->phase_ms = 0u;
-    c->target_ms = target_ms;
+    return UINT32_MAX - value < delta ? UINT32_MAX : value + delta;
 }
 
-void ctrl_init(ctrl_t *c, ctrl_mode_t mode)
+static void enter_phase(ctrl_t *ctrl, ctrl_phase_t phase, uint32_t duration_ms)
 {
-    c->mode = (uint8_t)(mode == MODE_FIXED ? MODE_FIXED : MODE_ADAPTIVE);
-    c->cycles = 0u;
-    c->ped_skips = 0u;
-    c->gap_outs = 0u;
-    /* Start in safe All-Red clearance before opening N-S Green. */
-    enter_phase(c, PH_ALL_RED_EW, CTRL_ALL_RED_MS);
+    ctrl->phase = (uint8_t)phase;
+    ctrl->phase_ms = 0u;
+    ctrl->target_ms = duration_ms;
 }
 
-void ctrl_set_mode(ctrl_t *c, ctrl_mode_t mode)
+static int mode_is_valid(ctrl_mode_t mode)
 {
-    ctrl_init(c, mode);
+    return mode == MODE_FIXED || mode == MODE_ADAPTIVE;
 }
 
-static uint32_t green_target_for_init(const ctrl_t *c)
+static int ped_due(const sim_t *sim)
 {
-    return (c->mode == MODE_FIXED) ? CTRL_FIXED_GREEN_MS : CTRL_ADAPT_MIN_GREEN_MS;
-}
-
-static uint32_t ped_walk_duration(const ctrl_t *c, const sim_t *sim)
-{
-    if (c->mode == MODE_FIXED) { return CTRL_FIXED_PED_MS; }
-    return (sim->q_ped > 3u) ? 5000u : 3000u;
-}
-
-static int ped_should_serve(const sim_t *sim)
-{
-    if (!sim->ped_req) { return 0; }
-    return (sim->q_ped >= 2u || sim->age_ped_ms >= 8000u ||
-            (sim->q_ns == 0u && sim->q_ew == 0u));
-}
-
-static int adaptive_should_end_green(ctrl_t *c, const sim_t *sim, int is_ns)
-{
-    if (c->phase_ms < CTRL_ADAPT_MIN_GREEN_MS) {
-        return 0;
-    }
-    if (c->phase_ms >= CTRL_ADAPT_MAX_GREEN_MS) {
-        return 1;
-    }
-
-    uint8_t  active_q  = is_ns ? sim->q_ns : sim->q_ew;
-    uint8_t  other_q   = is_ns ? sim->q_ew : sim->q_ns;
-    uint32_t other_age = is_ns ? sim->age_ew_ms : sim->age_ns_ms;
-    int      ped_due   = ped_should_serve(sim);
-
-    /* If nobody is waiting elsewhere, hold green without wasting clearance time. */
-    if (other_q == 0u && !ped_due) {
-        c->target_ms = c->phase_ms + CTRL_ADAPT_EXTEND_MS;
+    if (!sim->ped_req) {
         return 0;
     }
 
-    /* Gap-out: active approach emptied and opposing demand warrants switching. */
-    if (active_q == 0u && (other_q >= 2u || other_age >= 6000u || ped_due)) {
-        c->gap_outs++;
-        return 1;
+    return sim->q_ped >= 2u ||
+           sim->age_ped_ms >= CTRL_ADAPT_PED_WAIT_MS ||
+           (sim->q_ns == 0u && sim->q_ew == 0u);
+}
+
+static uint32_t ped_duration(const ctrl_t *ctrl, const sim_t *sim)
+{
+    if (ctrl->mode == MODE_FIXED) {
+        return CTRL_FIXED_PED_MS;
     }
-    /* Anti-starvation: opposing direction or pedestrian has waited too long. */
-    if (other_age >= CTRL_ADAPT_STARVE_MS || sim->age_ped_ms >= CTRL_ADAPT_STARVE_MS) {
-        return 1;
+    return sim->q_ped > CTRL_ADAPT_PED_BATCH ?
+           CTRL_ADAPT_PED_LONG_MS : CTRL_ADAPT_PED_SHORT_MS;
+}
+
+static void enter_vehicle_green(ctrl_t *ctrl, int north_south)
+{
+    if (north_south) {
+        enter_phase(ctrl, PH_NS_GREEN,
+                    ctrl->mode == MODE_FIXED ? CTRL_FIXED_GREEN_MS :
+                                                CTRL_ADAPT_MIN_GREEN_MS);
+    } else {
+        enter_phase(ctrl, PH_EW_GREEN,
+                    ctrl->mode == MODE_FIXED ? CTRL_FIXED_GREEN_MS :
+                                                CTRL_ADAPT_MIN_GREEN_MS);
     }
-    /* Demand balance: opposing queue is substantially larger after 8 s. */
-    if (c->phase_ms >= 8000u && other_q >= (uint8_t)(active_q + 4u)) {
+}
+
+static int adaptive_should_end_green(ctrl_t *ctrl, const sim_t *sim,
+                                     int north_south)
+{
+    uint8_t active = north_south ? sim->q_ns : sim->q_ew;
+    uint8_t other = north_south ? sim->q_ew : sim->q_ns;
+    uint32_t other_age = north_south ? sim->age_ew_ms : sim->age_ns_ms;
+    int pedestrian_due = ped_due(sim);
+
+    if (ctrl->phase_ms < CTRL_ADAPT_MIN_GREEN_MS) {
+        return 0;
+    }
+    if (ctrl->phase_ms >= CTRL_ADAPT_MAX_GREEN_MS) {
         return 1;
     }
 
-    /* Extend planned window smoothly while demand continues. */
-    uint32_t next_t = c->phase_ms + CTRL_ADAPT_EXTEND_MS;
-    if (next_t > CTRL_ADAPT_MAX_GREEN_MS) { next_t = CTRL_ADAPT_MAX_GREEN_MS; }
-    if (next_t > c->target_ms) { c->target_ms = next_t; }
+    if (other == 0u && !pedestrian_due) {
+        ctrl->target_ms = add_ms(ctrl->phase_ms, CTRL_ADAPT_EXTEND_MS);
+        if (ctrl->target_ms > CTRL_ADAPT_MAX_GREEN_MS) {
+            ctrl->target_ms = CTRL_ADAPT_MAX_GREEN_MS;
+        }
+        return 0;
+    }
+
+    if (active == 0u &&
+        (other >= 2u || other_age >= 6000u || pedestrian_due)) {
+        ctrl->gap_outs++;
+        return 1;
+    }
+    if (other_age >= CTRL_ADAPT_STARVE_MS ||
+        sim->age_ped_ms >= CTRL_ADAPT_STARVE_MS) {
+        return 1;
+    }
+    if (ctrl->phase_ms >= 8000u && other >= (uint8_t)(active + 4u)) {
+        return 1;
+    }
+
+    uint32_t next_target = add_ms(ctrl->phase_ms, CTRL_ADAPT_EXTEND_MS);
+    if (next_target > CTRL_ADAPT_MAX_GREEN_MS) {
+        next_target = CTRL_ADAPT_MAX_GREEN_MS;
+    }
+    if (next_target > ctrl->target_ms) {
+        ctrl->target_ms = next_target;
+    }
     return 0;
 }
 
-void ctrl_step(ctrl_t *c, sim_t *sim, uint32_t dt_ms)
+void ctrl_init(ctrl_t *ctrl, ctrl_mode_t mode)
 {
-    c->phase_ms += dt_ms;
+    if (ctrl == 0) {
+        return;
+    }
 
-    switch ((ctrl_phase_t)c->phase) {
+    ctrl->mode = (uint8_t)(mode_is_valid(mode) ? mode : MODE_ADAPTIVE);
+    ctrl->cycles = 0u;
+    ctrl->ped_skips = 0u;
+    ctrl->gap_outs = 0u;
+    enter_phase(ctrl, PH_ALL_RED_EW, CTRL_ALL_RED_MS);
+}
+
+void ctrl_set_mode(ctrl_t *ctrl, ctrl_mode_t mode)
+{
+    if (ctrl == 0 || !mode_is_valid(mode)) {
+        return;
+    }
+    ctrl_init(ctrl, mode);
+}
+
+void ctrl_step(ctrl_t *ctrl, sim_t *sim, uint32_t dt_ms)
+{
+    if (ctrl == 0 || sim == 0) {
+        return;
+    }
+    if (ctrl->phase >= PH_COUNT || !mode_is_valid((ctrl_mode_t)ctrl->mode)) {
+        ctrl_init(ctrl, MODE_ADAPTIVE);
+        return;
+    }
+
+    ctrl->phase_ms = add_ms(ctrl->phase_ms, dt_ms);
+
+    switch ((ctrl_phase_t)ctrl->phase) {
     case PH_NS_GREEN:
-        if (c->mode == MODE_FIXED) {
-            if (c->phase_ms >= CTRL_FIXED_GREEN_MS) {
-                enter_phase(c, PH_NS_YELLOW, CTRL_YELLOW_MS);
+        if (ctrl->mode == MODE_FIXED) {
+            if (ctrl->phase_ms >= CTRL_FIXED_GREEN_MS) {
+                enter_phase(ctrl, PH_NS_YELLOW, CTRL_YELLOW_MS);
             }
-        } else if (adaptive_should_end_green(c, sim, 1)) {
-            enter_phase(c, PH_NS_YELLOW, CTRL_YELLOW_MS);
+        } else if (adaptive_should_end_green(ctrl, sim, 1)) {
+            enter_phase(ctrl, PH_NS_YELLOW, CTRL_YELLOW_MS);
         }
         break;
 
     case PH_NS_YELLOW:
-        if (c->phase_ms >= CTRL_YELLOW_MS) {
-            enter_phase(c, PH_ALL_RED_NS, CTRL_ALL_RED_MS);
+        if (ctrl->phase_ms >= CTRL_YELLOW_MS) {
+            enter_phase(ctrl, PH_ALL_RED_NS, CTRL_ALL_RED_MS);
         }
         break;
 
     case PH_ALL_RED_NS:
-        if (c->phase_ms >= CTRL_ALL_RED_MS) {
-            if (c->mode == MODE_FIXED) {
-                enter_phase(c, PH_EW_GREEN, green_target_for_init(c));
+        if (ctrl->phase_ms >= CTRL_ALL_RED_MS) {
+            if (ctrl->mode == MODE_FIXED) {
+                enter_vehicle_green(ctrl, 0);
             } else if (sim->q_ew > 0u) {
-                enter_phase(c, PH_EW_GREEN, green_target_for_init(c));
+                enter_vehicle_green(ctrl, 0);
             } else if (sim->ped_req) {
-                enter_phase(c, PH_PED_WALK, ped_walk_duration(c, sim));
+                enter_phase(ctrl, PH_PED_WALK, ped_duration(ctrl, sim));
             } else if (sim->q_ns > 0u) {
-                enter_phase(c, PH_NS_GREEN, green_target_for_init(c));
+                enter_vehicle_green(ctrl, 1);
             } else {
-                enter_phase(c, PH_EW_GREEN, green_target_for_init(c));
+                enter_vehicle_green(ctrl, 0);
             }
         }
         break;
 
     case PH_EW_GREEN:
-        if (c->mode == MODE_FIXED) {
-            if (c->phase_ms >= CTRL_FIXED_GREEN_MS) {
-                enter_phase(c, PH_EW_YELLOW, CTRL_YELLOW_MS);
+        if (ctrl->mode == MODE_FIXED) {
+            if (ctrl->phase_ms >= CTRL_FIXED_GREEN_MS) {
+                enter_phase(ctrl, PH_EW_YELLOW, CTRL_YELLOW_MS);
             }
-        } else if (adaptive_should_end_green(c, sim, 0)) {
-            enter_phase(c, PH_EW_YELLOW, CTRL_YELLOW_MS);
+        } else if (adaptive_should_end_green(ctrl, sim, 0)) {
+            enter_phase(ctrl, PH_EW_YELLOW, CTRL_YELLOW_MS);
         }
         break;
 
     case PH_EW_YELLOW:
-        if (c->phase_ms >= CTRL_YELLOW_MS) {
-            enter_phase(c, PH_ALL_RED_EW, CTRL_ALL_RED_MS);
+        if (ctrl->phase_ms >= CTRL_YELLOW_MS) {
+            enter_phase(ctrl, PH_ALL_RED_EW, CTRL_ALL_RED_MS);
         }
         break;
 
     case PH_ALL_RED_EW:
-        if (c->phase_ms >= CTRL_ALL_RED_MS) {
-            c->cycles++;
-            if (c->mode == MODE_FIXED) {
-                enter_phase(c, PH_PED_WALK, ped_walk_duration(c, sim));
-            } else if (ped_should_serve(sim)) {
-                enter_phase(c, PH_PED_WALK, ped_walk_duration(c, sim));
+        if (ctrl->phase_ms >= CTRL_ALL_RED_MS) {
+            ctrl->cycles++;
+            if (ctrl->mode == MODE_FIXED) {
+                enter_phase(ctrl, PH_PED_WALK, CTRL_FIXED_PED_MS);
+            } else if (ped_due(sim)) {
+                ctrl->cycles++;
+                enter_phase(ctrl, PH_PED_WALK, ped_duration(ctrl, sim));
             } else {
-                c->ped_skips++;
+                ctrl->ped_skips++;
                 if (sim->q_ns > 0u || sim->q_ew == 0u) {
-                    enter_phase(c, PH_NS_GREEN, green_target_for_init(c));
+                    enter_vehicle_green(ctrl, 1);
                 } else {
-                    enter_phase(c, PH_EW_GREEN, green_target_for_init(c));
+                    enter_vehicle_green(ctrl, 0);
                 }
             }
         }
         break;
 
     case PH_PED_WALK:
-        if (c->phase_ms >= c->target_ms) {
-            enter_phase(c, PH_PED_CLEAR, CTRL_PED_CLEAR_MS);
+        if (ctrl->phase_ms >= ctrl->target_ms) {
+            enter_phase(ctrl, PH_PED_CLEAR, CTRL_PED_CLEAR_MS);
         }
         break;
 
     case PH_PED_CLEAR:
-        if (c->phase_ms >= CTRL_PED_CLEAR_MS) {
-            if (c->mode == MODE_ADAPTIVE && sim->q_ew > sim->q_ns && sim->q_ew > 0u) {
-                enter_phase(c, PH_EW_GREEN, green_target_for_init(c));
+        if (ctrl->phase_ms >= CTRL_PED_CLEAR_MS) {
+            if (ctrl->mode == MODE_ADAPTIVE &&
+                sim->q_ew > sim->q_ns && sim->q_ew > 0u) {
+                enter_vehicle_green(ctrl, 0);
             } else {
-                enter_phase(c, PH_NS_GREEN, green_target_for_init(c));
+                enter_vehicle_green(ctrl, 1);
             }
         }
         break;
 
+    case PH_COUNT:
     default:
-        enter_phase(c, PH_ALL_RED_EW, CTRL_ALL_RED_MS);
+        ctrl_init(ctrl, MODE_ADAPTIVE);
         break;
     }
 }
 
-uint32_t ctrl_remaining_ms(const ctrl_t *c)
+uint32_t ctrl_remaining_ms(const ctrl_t *ctrl)
 {
-    return (c->target_ms > c->phase_ms) ? (c->target_ms - c->phase_ms) : 0u;
+    if (ctrl == 0 || ctrl->target_ms <= ctrl->phase_ms) {
+        return 0u;
+    }
+    return ctrl->target_ms - ctrl->phase_ms;
 }
 
-/* Safety-by-construction LED mapping: conflicting greens/yellows cannot
- * simultaneously light.  During PH_PED_CLEAR, Ped Red blinks at 2 Hz. */
-uint8_t ctrl_leds(const ctrl_t *c)
+uint8_t ctrl_leds(const ctrl_t *ctrl)
 {
-    switch ((ctrl_phase_t)c->phase) {
+    if (ctrl == 0) {
+        return LED_SAFE_ALL_RED;
+    }
+
+    switch ((ctrl_phase_t)ctrl->phase) {
     case PH_NS_GREEN:   return LED_NS_G | LED_EW_R | LED_PED_R;
     case PH_NS_YELLOW:  return LED_NS_Y | LED_EW_R | LED_PED_R;
     case PH_ALL_RED_NS: return LED_NS_R | LED_EW_R | LED_PED_R;
@@ -196,27 +248,34 @@ uint8_t ctrl_leds(const ctrl_t *c)
     case PH_PED_WALK:   return LED_NS_R | LED_EW_R | LED_PED_G;
     case PH_PED_CLEAR:
         return (uint8_t)(LED_NS_R | LED_EW_R |
-                         (((c->phase_ms / 250u) & 1u) ? LED_PED_R : 0u));
-    default:            return LED_SAFE_ALL_RED;
+                         (((ctrl->phase_ms / 250u) & 1u) ? LED_PED_R : 0u));
+    case PH_COUNT:
+    default:
+        return LED_SAFE_ALL_RED;
     }
 }
 
-const char *ctrl_phase_name(ctrl_phase_t ph)
+const char *ctrl_phase_name(ctrl_phase_t phase)
 {
-    switch (ph) {
+    switch (phase) {
     case PH_NS_GREEN:   return "NS-G";
     case PH_NS_YELLOW:  return "NS-Y";
-    case PH_ALL_RED_NS: return "ALLR";
+    case PH_ALL_RED_NS:
+    case PH_ALL_RED_EW: return "ALLR";
     case PH_EW_GREEN:   return "EW-G";
     case PH_EW_YELLOW:  return "EW-Y";
-    case PH_ALL_RED_EW: return "ALLR";
     case PH_PED_WALK:   return "WALK";
-    case PH_PED_CLEAR:  return "CLR ";
+    case PH_PED_CLEAR:  return "CLR";
+    case PH_COUNT:
     default:            return "SAFE";
     }
 }
 
 const char *ctrl_mode_name(ctrl_mode_t mode)
 {
-    return (mode == MODE_FIXED) ? "FIXED" : "ADAPT";
+    switch (mode) {
+    case MODE_FIXED:    return "FIXED";
+    case MODE_ADAPTIVE: return "ADAPT";
+    default:            return "INVALID";
+    }
 }

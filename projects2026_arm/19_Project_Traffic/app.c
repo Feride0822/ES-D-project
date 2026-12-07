@@ -1,152 +1,212 @@
 /*
- * app.c - Adaptive Traffic Intersection application glue.
- *
- * Connects the platform's controls (pad_t) to the traffic demand simulator
- * (sim.c) and signal controller (ctrl.c).  Rendering lives in ui.c.
+ * app.c - Maps board controls into the pure-C traffic model and controller.
  */
 #include <stdio.h>
+#include <string.h>
 #include "app.h"
 #include "ui.h"
 
-static app_state_t s;
+#define APP_DEFAULT_SEED 0x01234567u
+#define APP_MAX_DEMAND   1000
 
-const app_state_t *app_state(void) { return &s; }
+static app_state_t state;
+
+static uint16_t clamp_demand(int16_t demand)
+{
+    if (demand < 0) {
+        return 0u;
+    }
+    if (demand > APP_MAX_DEMAND) {
+        return APP_MAX_DEMAND;
+    }
+    return (uint16_t)demand;
+}
+
+static void remember_active_wait(void)
+{
+    uint32_t average = sim_avg_all_wait_ms(&state.sim);
+    if (state.ctrl.mode == MODE_FIXED) {
+        state.last_fixed_wait_ms = average;
+    } else {
+        state.last_adapt_wait_ms = average;
+    }
+}
+
+static void restart_run(uint32_t seed)
+{
+    sim_scenario_t scenario = (sim_scenario_t)state.sim.scenario;
+    uint16_t demand = state.sim.demand_knob;
+    ctrl_mode_t mode = (ctrl_mode_t)state.ctrl.mode;
+
+    sim_init(&state.sim, seed, scenario, demand);
+    ctrl_set_mode(&state.ctrl, mode);
+    state.time_ms = 0u;
+    state.prev_joy_ns = 0u;
+    state.prev_joy_ew = 0u;
+    state.prev_joy_scen = 0u;
+}
+
+const app_state_t *app_state(void)
+{
+    return &state;
+}
 
 uint8_t app_led_mask(void)
 {
-    return ctrl_leds(&s.ctrl);
-}
-
-static void snapshot_active_mode(void)
-{
-    uint32_t avg = sim_avg_all_wait_ms(&s.sim);
-    if (s.ctrl.mode == MODE_FIXED) {
-        s.last_fixed_wait_ms = avg;
-    } else {
-        s.last_adapt_wait_ms = avg;
-    }
+    return ctrl_leds(&state.ctrl);
 }
 
 void app_init(uint32_t seed)
 {
-    s.base_seed = seed ? seed : 0x1234567u;
-    s.time_ms = 0u;
-    s.last_fixed_wait_ms = 0u;
-    s.last_adapt_wait_ms = 0u;
-    s.prev_joy_ns = s.prev_joy_ew = s.prev_joy_scen = 0u;
-    sim_init(&s.sim, s.base_seed, SCEN_BALANCED, 500u);
-    ctrl_init(&s.ctrl, MODE_ADAPTIVE);
+    memset(&state, 0, sizeof state);
+    state.base_seed = seed == 0u ? APP_DEFAULT_SEED : seed;
+    sim_init(&state.sim, state.base_seed, SCEN_BALANCED, 500u);
+    ctrl_init(&state.ctrl, MODE_ADAPTIVE);
 }
 
 void app_set_mode(ctrl_mode_t mode)
 {
-    if ((ctrl_mode_t)s.ctrl.mode == mode) { return; }
-    snapshot_active_mode();
-    ctrl_set_mode(&s.ctrl, mode);
-    sim_reset_stats(&s.sim, s.base_seed);
-    s.time_ms = 0u;
+    if ((mode != MODE_FIXED && mode != MODE_ADAPTIVE) ||
+        state.ctrl.mode == (uint8_t)mode) {
+        return;
+    }
+
+    remember_active_wait();
+    sim_scenario_t scenario = (sim_scenario_t)state.sim.scenario;
+    uint16_t demand = state.sim.demand_knob;
+    sim_init(&state.sim, state.base_seed, scenario, demand);
+    ctrl_set_mode(&state.ctrl, mode);
+    state.time_ms = 0u;
+    state.prev_joy_ns = 0u;
+    state.prev_joy_ew = 0u;
+    state.prev_joy_scen = 0u;
 }
 
-void app_set_scenario(sim_scenario_t scen)
+void app_set_scenario(sim_scenario_t scenario)
 {
-    if (scen >= SCEN_COUNT) { return; }
-    sim_set_scenario(&s.sim, scen);
-    sim_reset_stats(&s.sim, s.base_seed);
-    ctrl_set_mode(&s.ctrl, (ctrl_mode_t)s.ctrl.mode);
-    s.time_ms = 0u;
+    if (scenario >= SCEN_COUNT) {
+        return;
+    }
+
+    sim_init(&state.sim, state.base_seed, scenario, state.sim.demand_knob);
+    ctrl_mode_t mode = (ctrl_mode_t)state.ctrl.mode;
+    ctrl_set_mode(&state.ctrl, mode);
+    state.time_ms = 0u;
+    state.last_fixed_wait_ms = 0u;
+    state.last_adapt_wait_ms = 0u;
+    state.prev_joy_ns = 0u;
+    state.prev_joy_ew = 0u;
+    state.prev_joy_scen = 0u;
 }
 
 void app_spawn(int ns, int ew, int ped)
 {
-    if (ns > 0)  { sim_add_veh_ns(&s.sim, (uint8_t)ns); }
-    if (ew > 0)  { sim_add_veh_ew(&s.sim, (uint8_t)ew); }
-    if (ped > 0) { sim_add_ped(&s.sim, (uint8_t)ped); }
+    if (ns > 0) {
+        sim_add_veh_ns(&state.sim, (uint8_t)(ns > UINT8_MAX ? UINT8_MAX : ns));
+    }
+    if (ew > 0) {
+        sim_add_veh_ew(&state.sim, (uint8_t)(ew > UINT8_MAX ? UINT8_MAX : ew));
+    }
+    if (ped > 0) {
+        sim_add_ped(&state.sim, (uint8_t)(ped > UINT8_MAX ? UINT8_MAX : ped));
+    }
 }
 
 void app_step(uint32_t dt_ms, const pad_t *pad)
 {
+    if (pad == 0) {
+        return;
+    }
+
     if (pad->pressed & PAD_B) {
-        ctrl_mode_t keep_mode = (ctrl_mode_t)s.ctrl.mode;
-        sim_scenario_t keep_scen = (sim_scenario_t)s.sim.scenario;
-        snapshot_active_mode();
-        sim_init(&s.sim, s.base_seed, keep_scen, (uint16_t)pad->knob);
-        ctrl_init(&s.ctrl, keep_mode);
-        s.time_ms = 0u;
+        remember_active_wait();
+        restart_run(state.base_seed);
         app_sound(440u, 70u);
         return;
     }
 
     if (pad->pressed & PAD_A) {
-        ctrl_mode_t next = (s.ctrl.mode == MODE_ADAPTIVE) ? MODE_FIXED : MODE_ADAPTIVE;
+        ctrl_mode_t next = state.ctrl.mode == MODE_ADAPTIVE ?
+                           MODE_FIXED : MODE_ADAPTIVE;
         app_set_mode(next);
         app_sound(next == MODE_ADAPTIVE ? 980u : 520u, 60u);
     }
-
     if (pad->pressed & PAD_SEL) {
-        sim_add_ped(&s.sim, 1u);
+        sim_add_ped(&state.sim, 1u);
         app_sound(1320u, 40u);
     }
 
-    /* Edge-detect joystick pushes so holding the stick spawns once per push. */
-    uint8_t j_ns   = (uint8_t)(pad->y > 40);
-    uint8_t j_ew   = (uint8_t)(pad->x > 40);
-    uint8_t j_scen = (uint8_t)(pad->y < -40);
-    if (j_ns && !s.prev_joy_ns)     { sim_add_veh_ns(&s.sim, 2u); app_sound(700u, 20u); }
-    if (j_ew && !s.prev_joy_ew)     { sim_add_veh_ew(&s.sim, 2u); app_sound(760u, 20u); }
-    if (j_scen && !s.prev_joy_scen) {
-        app_set_scenario((sim_scenario_t)((s.sim.scenario + 1u) % SCEN_COUNT));
+    uint8_t joy_ns = (uint8_t)(pad->y > 40);
+    uint8_t joy_ew = (uint8_t)(pad->x > 40);
+    uint8_t joy_scen = (uint8_t)(pad->y < -40);
+    if (joy_ns && !state.prev_joy_ns) {
+        sim_add_veh_ns(&state.sim, 2u);
+        app_sound(700u, 20u);
+    }
+    if (joy_ew && !state.prev_joy_ew) {
+        sim_add_veh_ew(&state.sim, 2u);
+        app_sound(760u, 20u);
+    }
+    if (joy_scen && !state.prev_joy_scen) {
+        sim_scenario_t next = (sim_scenario_t)((state.sim.scenario + 1u) %
+                                               SCEN_COUNT);
+        app_set_scenario(next);
         app_sound(600u, 45u);
     }
-    s.prev_joy_ns = j_ns;
-    s.prev_joy_ew = j_ew;
-    s.prev_joy_scen = j_scen;
+    state.prev_joy_ns = joy_ns;
+    state.prev_joy_ew = joy_ew;
+    state.prev_joy_scen = joy_scen;
 
     if (pad->adc_ok) {
-        s.sim.demand_knob = (uint16_t)(pad->knob < 0 ? 0 : pad->knob > 1000 ? 1000 : pad->knob);
+        state.sim.demand_knob = clamp_demand(pad->knob);
     }
 
-    s.time_ms += dt_ms;
+    state.time_ms += dt_ms;
 
-    uint8_t prev_phase = s.ctrl.phase;
-    ctrl_step(&s.ctrl, &s.sim, dt_ms);
-    if (s.ctrl.phase == PH_PED_WALK && prev_phase != PH_PED_WALK) {
+    uint8_t previous_phase = state.ctrl.phase;
+    ctrl_step(&state.ctrl, &state.sim, dt_ms);
+    if (state.ctrl.phase == PH_PED_WALK && previous_phase != PH_PED_WALK) {
         app_sound(1100u, 50u);
     }
 
-    sim_step(&s.sim, dt_ms,
-             s.ctrl.phase == PH_NS_GREEN,
-             s.ctrl.phase == PH_EW_GREEN,
-             s.ctrl.phase == PH_PED_WALK);
+    sim_step(&state.sim, dt_ms,
+             state.ctrl.phase == PH_NS_GREEN,
+             state.ctrl.phase == PH_EW_GREEN,
+             state.ctrl.phase == PH_PED_WALK);
 }
 
 void app_draw(void)
 {
-    ui_draw(&s);
+    ui_draw(&state);
 }
 
-int app_telemetry(char *body, size_t n)
+int app_telemetry(char *body, size_t capacity)
 {
-    uint32_t avg_ms = sim_avg_all_wait_ms(&s.sim);
-    uint32_t rem_ds = ctrl_remaining_ms(&s.ctrl) / 100u;
-    uint32_t fix_ms = (s.ctrl.mode == MODE_FIXED) ? avg_ms : s.last_fixed_wait_ms;
-    uint32_t adp_ms = (s.ctrl.mode == MODE_ADAPTIVE) ? avg_ms : s.last_adapt_wait_ms;
+    if (body == 0 || capacity == 0u) {
+        return 0;
+    }
 
-    /* TRAF,<ms>,<mode>,<scen>,<phase>,<rem_ds>,<q_ns>,<q_ew>,<q_ped>,<ped_req>,
-     *      <avg_wait_ms>,<max_wait_ms>,<served>,<fix_ms>,<adp_ms> */
-    return snprintf(body, n,
+    uint32_t average = sim_avg_all_wait_ms(&state.sim);
+    uint32_t remaining_ds = ctrl_remaining_ms(&state.ctrl) / 100u;
+    uint32_t fixed = state.ctrl.mode == MODE_FIXED ?
+                     average : state.last_fixed_wait_ms;
+    uint32_t adaptive = state.ctrl.mode == MODE_ADAPTIVE ?
+                        average : state.last_adapt_wait_ms;
+
+    return snprintf(body, capacity,
                     "TRAF,%lu,%u,%u,%u,%lu,%u,%u,%u,%u,%lu,%lu,%lu,%lu,%lu",
-                    (unsigned long)s.time_ms,
-                    (unsigned)s.ctrl.mode,
-                    (unsigned)s.sim.scenario,
-                    (unsigned)s.ctrl.phase,
-                    (unsigned long)rem_ds,
-                    (unsigned)s.sim.q_ns,
-                    (unsigned)s.sim.q_ew,
-                    (unsigned)s.sim.q_ped,
-                    (unsigned)s.sim.ped_req,
-                    (unsigned long)avg_ms,
-                    (unsigned long)s.sim.max_wait_ms,
-                    (unsigned long)(s.sim.served_veh + s.sim.served_ped),
-                    (unsigned long)fix_ms,
-                    (unsigned long)adp_ms);
+                    (unsigned long)state.time_ms,
+                    (unsigned)state.ctrl.mode,
+                    (unsigned)state.sim.scenario,
+                    (unsigned)state.ctrl.phase,
+                    (unsigned long)remaining_ds,
+                    (unsigned)state.sim.q_ns,
+                    (unsigned)state.sim.q_ew,
+                    (unsigned)state.sim.q_ped,
+                    (unsigned)state.sim.ped_req,
+                    (unsigned long)average,
+                    (unsigned long)state.sim.max_wait_ms,
+                    (unsigned long)(state.sim.served_veh + state.sim.served_ped),
+                    (unsigned long)fixed,
+                    (unsigned long)adaptive);
 }
