@@ -35,14 +35,19 @@ typedef enum {
 #define CTRL_PED_CLEAR_MS          2000u
 
 #define CTRL_ADAPT_MIN_GREEN_MS    5000u
-#define CTRL_ADAPT_MAX_GREEN_MS   18000u
+#define CTRL_ADAPT_MAX_GREEN_MS   24000u
 #define CTRL_ADAPT_EXTEND_MS       2000u
 #define CTRL_ADAPT_STARVE_MS      18000u
-#define CTRL_ADAPT_STARVE_GREEN_MS 10000u
+/* A starving approach only cuts a green that has run this long.  Every switch
+ * costs ~3.6 s with nobody moving (yellow + all-red + start-up), so under heavy
+ * load short greens waste capacity: 10 s here lost ~25 % of every cycle. */
+#define CTRL_ADAPT_STARVE_GREEN_MS 16000u
 #define CTRL_ADAPT_PED_WAIT_MS     8000u
-#define CTRL_ADAPT_PED_SHORT_MS    3000u
-#define CTRL_ADAPT_PED_LONG_MS     5000u
-#define CTRL_ADAPT_PED_BATCH       3u
+/* Walk long enough for the whole queue to cross (sim.c: ~450 ms a person). */
+#define CTRL_ADAPT_PED_BASE_MS     1000u
+#define CTRL_ADAPT_PED_EACH_MS      450u
+#define CTRL_ADAPT_PED_MIN_MS      3000u
+#define CTRL_ADAPT_PED_MAX_MS      9000u
 
 typedef struct {
     uint8_t mode;

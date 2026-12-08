@@ -104,7 +104,7 @@ static void test_adaptive_starvation_and_pedestrian(void)
     ctrl_init(&ctrl, MODE_ADAPTIVE);
     advance(&ctrl, &sim, CTRL_ALL_RED_MS);
     advance(&ctrl, &sim, CTRL_ADAPT_MAX_GREEN_MS);
-    CHECK(ctrl.phase == PH_NS_YELLOW, "saturated green is capped at 18 seconds");
+    CHECK(ctrl.phase == PH_NS_YELLOW, "saturated green is capped at the maximum green");
     advance(&ctrl, &sim, CTRL_YELLOW_MS + CTRL_ALL_RED_MS);
     CHECK(ctrl.phase == PH_EW_GREEN, "opposing queue gets green after clearance");
 
@@ -118,10 +118,11 @@ static void test_adaptive_starvation_and_pedestrian(void)
     sim.age_ped_ms = CTRL_ADAPT_STARVE_MS;
     advance(&ctrl, &sim, CTRL_ADAPT_MIN_GREEN_MS);
     CHECK(ctrl.phase == PH_NS_YELLOW, "aged pedestrian demand ends vehicle green");
-    advance(&ctrl, &sim, CTRL_YELLOW_MS + CTRL_ALL_RED_MS +
-                         CTRL_ADAPT_MIN_GREEN_MS + CTRL_YELLOW_MS +
-                         CTRL_ALL_RED_MS);
-    CHECK(ctrl.phase == PH_PED_WALK, "pedestrian walk follows mandatory clearance");
+    advance(&ctrl, &sim, CTRL_YELLOW_MS);
+    CHECK(ctrl.phase == PH_ALL_RED_NS, "yellow is followed by all-red before walk");
+    advance(&ctrl, &sim, CTRL_ALL_RED_MS);
+    CHECK(ctrl.phase == PH_PED_WALK,
+          "due pedestrians walk right after this road's clearance, not a cycle later");
 }
 
 static void test_adaptive_skips_empty_walk(void)

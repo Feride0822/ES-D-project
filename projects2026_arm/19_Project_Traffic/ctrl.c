@@ -36,8 +36,10 @@ static uint32_t ped_duration(const ctrl_t *ctrl, const sim_t *sim)
     if (ctrl->mode == MODE_FIXED) {
         return CTRL_FIXED_PED_MS;
     }
-    return sim->q_ped > CTRL_ADAPT_PED_BATCH ?
-           CTRL_ADAPT_PED_LONG_MS : CTRL_ADAPT_PED_SHORT_MS;
+    uint32_t ms = CTRL_ADAPT_PED_BASE_MS + CTRL_ADAPT_PED_EACH_MS * sim->q_ped;
+    if (ms < CTRL_ADAPT_PED_MIN_MS) { ms = CTRL_ADAPT_PED_MIN_MS; }
+    if (ms > CTRL_ADAPT_PED_MAX_MS) { ms = CTRL_ADAPT_PED_MAX_MS; }
+    return ms;
 }
 
 static void enter_vehicle_green(ctrl_t *ctrl, int north_south)
@@ -76,8 +78,9 @@ static int adaptive_should_end_green(ctrl_t *ctrl, const sim_t *sim,
         return 0;
     }
 
-    if (active == 0u &&
-        (other >= 2u || other_age >= 6000u || pedestrian_due)) {
+    /* Gap-out: nobody left to serve here and someone is waiting elsewhere.
+     * Holding the green for a lone car on the other road only makes it wait. */
+    if (active == 0u && (other > 0u || pedestrian_due)) {
         ctrl->gap_outs++;
         return 1;
     }
@@ -89,10 +92,6 @@ static int adaptive_should_end_green(ctrl_t *ctrl, const sim_t *sim,
         sim->age_ped_ms >= CTRL_ADAPT_STARVE_MS) {
         return 1;
     }
-    if (ctrl->phase_ms >= 8000u && other >= (uint8_t)(active + 4u)) {
-        return 1;
-    }
-
     uint32_t next_target = add_ms(ctrl->phase_ms, CTRL_ADAPT_EXTEND_MS);
     if (next_target > CTRL_ADAPT_MAX_GREEN_MS) {
         next_target = CTRL_ADAPT_MAX_GREEN_MS;
@@ -157,6 +156,10 @@ void ctrl_step(ctrl_t *ctrl, sim_t *sim, uint32_t dt_ms)
         if (ctrl->phase_ms >= CTRL_ALL_RED_MS) {
             if (ctrl->mode == MODE_FIXED) {
                 enter_vehicle_green(ctrl, 0);
+            } else if (ped_due(sim)) {
+                /* Pedestrians may cross after either road's green, so a
+                 * due request waits half a cycle at most, not a whole one. */
+                enter_phase(ctrl, PH_PED_WALK, ped_duration(ctrl, sim));
             } else if (sim->q_ew > 0u) {
                 enter_vehicle_green(ctrl, 0);
             } else if (sim->ped_req) {

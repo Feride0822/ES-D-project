@@ -13,9 +13,11 @@ shows two conflicting greens, and if the LED task hangs it goes all-red and
 restarts."
 
 ## Live steps
-1. Show the eight LEDs and the OLED. Point to mode, phase countdown and queues.
+1. Show the eight LEDs and the OLED. Left half: the map (cars queued on each
+   arm, each arm's own traffic light). Right half: mode, phase, countdown bar.
 2. Press down once to select heavy north-south (`ASYM`).
-3. Press `a` for `FIXED`, wait, then `a` again for `ADAPT`. Compare `FIX` and `ADP`.
+3. Press `a` for `FIXED`, wait, then `a` again for `ADAPT`. Compare the `FIXED`
+   and `ADAPT` rows under `WAIT (sec)` (the running mode's row is highlighted).
 4. Press up a few times to add cars, then `s` for a pedestrian.
 5. Type `hang leds`: wait for the health message, all-red, reboot.
 
@@ -24,7 +26,9 @@ restarts."
 ## Likely questions
 - **Why can adaptive be worse?** Each change costs 3 s with nobody moving. We
   found it switching too often under heavy load and fixed the vehicle case.
-- **Where does it still lose?** Overloaded pedestrian crossings.
+- **Where does it still lose?** Nowhere in our sweep: 12 of 12 cases, every
+  seed. Overloaded crossings used to lose by 34 %; letting pedestrians walk
+  after either green, for as long as the queue needs, made it a 40 % win.
 - **Why not a second screen buffer?** It needs 1 KB of RAM and we have about 1 KB
   free; the fingerprints need 64 bytes.
 - **Why can't the health task catch `spin input`?** It has lower priority, so it

@@ -85,8 +85,9 @@ class Strip:
         s.draw(canvas, x, y, w, h)              # autoscaled unless lo/hi given
     """
 
-    def __init__(self, names, span=10.0, lo=None, hi=None, unit=""):
+    def __init__(self, names, span=10.0, lo=None, hi=None, unit="", colours=None):
         self.names = list(names)
+        self.colours = list(colours) if colours else COLOURS   # one per name, cycled
         self.span, self.lo, self.hi, self.unit = span, lo, hi, unit
         self.data = {n: deque() for n in self.names}
 
@@ -122,7 +123,7 @@ class Strip:
         lx = x + w - 6
         for i, n in enumerate(self.names):
             q = self.data[n]
-            col = COLOURS[i % len(COLOURS)]
+            col = self.colours[i % len(self.colours)]
             pts = []
             for t, v in q:
                 if now - t > self.span:            # older than the window: off the left edge

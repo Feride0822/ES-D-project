@@ -476,13 +476,7 @@ static void test_sweep(void)
                      sim_scenario_name((sim_scenario_t)s), knobs[k],
                      (unsigned long)(fix / 5u), (unsigned long)(adp / 5u),
                      (long)(100 - (long)(adp * 100u / fix)), wins);
-            if (s == SCEN_PED_HEAVY && knobs[k] == 800) {
-                /* Known limit, not counted: the starved-pedestrian rule ends
-                 * greens at the minimum when crossings are oversaturated. */
-                printf("  KNOWN LIMIT  %s\n", line);
-            } else {
-                CHECK(adp < fix, "%s", line);
-            }
+            CHECK(adp < fix, "%s", line);
         }
     }
 }
