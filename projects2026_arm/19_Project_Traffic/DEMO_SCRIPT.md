@@ -8,11 +8,26 @@
 ## 30-second pitch
 "Fixed traffic lights give an empty road the same green as a full one. Ours
 watches the queues and changes the timing. Same random traffic, same board: in
-our heavy north-south test the average wait drops from 35 seconds to 8. It never
+our heavy north-south test the average wait drops from 22 seconds to 6. It never
 shows two conflicting greens, and if the LED task hangs it goes all-red and
 restarts."
 
-## Live steps
+## Part A: fast mode on the PC (the pictures)
+Say first: "this is our traffic and light code running on the laptop, not on the
+board." Start with `cd host && sh fast.sh`, then click the 3D picture.
+
+1. Press `p`: people cross the stopped road beside the parallel green; the walk
+   flashes and ends before the yellow. Press `c` for the car queues.
+2. Press down once (heavy north-south) and `5` (high demand), then `o`.
+3. Press `v`: Fixed and Adaptive side by side on the same traffic. Wait 30-60 s
+   and point at the two "average wait" figures.
+4. Press `v` again, then `w`: an ambulance on E-W. The other road gets yellow and
+   all-red before the priority green.
+
+For the realistic picture use `sh real3d.sh` instead (same keys, drag to turn
+the camera). It has no side-by-side view: use `fast.sh` for step 3.
+
+## Part B: Wokwi (the board)
 1. Show the eight LEDs and the OLED. Left half: the map (cars queued on each
    arm, each arm's own traffic light). Right half: mode, phase, countdown bar.
 2. Press down once to select heavy north-south (`ASYM`).
@@ -26,9 +41,9 @@ restarts."
 ## Likely questions
 - **Why can adaptive be worse?** Each change costs 3 s with nobody moving. We
   found it switching too often under heavy load and fixed the vehicle case.
-- **Where does it still lose?** Nowhere in our sweep: 12 of 12 cases, every
-  seed. Overloaded crossings used to lose by 34 %; letting pedestrians walk
-  after either green, for as long as the queue needs, made it a 40 % win.
+- **Where does it still lose?** In the 5-seed averages it wins 12 of 12 cases.
+- **When do people cross?** Beside the parallel green, while the road they cross
+  is stopped. The walk flashes and ends before the yellow.
 - **Why not a second screen buffer?** It needs 1 KB of RAM and we have about 1 KB
   free; the fingerprints need 64 bytes.
 - **Why can't the health task catch `spin input`?** It has lower priority, so it

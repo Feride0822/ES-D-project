@@ -401,6 +401,8 @@ class Station:
         self.link.write(text + "\r\n")
 
     def _key_down(self, e):
+        if self.view is not None and self.view.key((e.char or "").lower()):
+            return "break"
         k = self._key_name(e)
         if k is None:
             return None

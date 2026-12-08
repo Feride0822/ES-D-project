@@ -23,16 +23,20 @@ typedef enum {
     PH_EW_GREEN,
     PH_EW_YELLOW,
     PH_ALL_RED_EW,
-    PH_PED_WALK,
-    PH_PED_CLEAR,
     PH_COUNT
 } ctrl_phase_t;
+
+/* The walk signal.  There is no pedestrian phase: people cross a road while
+ * its cars are red, beside the parallel green - N-S green opens the crossings
+ * over the E-W road, and the other way round. */
+typedef enum { CTRL_WALK_OFF = 0, CTRL_WALK_ON, CTRL_WALK_CLEAR } ctrl_walk_t;
 
 #define CTRL_FIXED_GREEN_MS       10000u
 #define CTRL_FIXED_PED_MS          5000u
 #define CTRL_YELLOW_MS             2000u
 #define CTRL_ALL_RED_MS            1000u
 #define CTRL_PED_CLEAR_MS          2000u
+#define CTRL_EMERGENCY_HOLD_MS     8000u   /* green an ambulance is given    */
 
 #define CTRL_ADAPT_MIN_GREEN_MS    5000u
 #define CTRL_ADAPT_MAX_GREEN_MS   24000u
@@ -42,7 +46,6 @@ typedef enum {
  * costs ~3.6 s with nobody moving (yellow + all-red + start-up), so under heavy
  * load short greens waste capacity: 10 s here lost ~25 % of every cycle. */
 #define CTRL_ADAPT_STARVE_GREEN_MS 16000u
-#define CTRL_ADAPT_PED_WAIT_MS     8000u
 /* Walk long enough for the whole queue to cross (sim.c: ~450 ms a person). */
 #define CTRL_ADAPT_PED_BASE_MS     1000u
 #define CTRL_ADAPT_PED_EACH_MS      450u
@@ -55,6 +58,10 @@ typedef struct {
     uint32_t phase_ms;
     uint32_t target_ms;
     uint32_t cycles;
+    uint32_t walk_at_ms;         /* phase_ms at which this green's walk began */
+    uint32_t walk_ms;            /* its length; 0 = no walk this green        */
+    uint8_t emergency;           /* 0 none, 1 from N-S, 2 from E-W            */
+    uint32_t emergency_ms;       /* green it has had so far                   */
     uint32_t ped_skips;
     uint32_t gap_outs;
 } ctrl_t;
@@ -63,6 +70,10 @@ void ctrl_init(ctrl_t *ctrl, ctrl_mode_t mode);
 void ctrl_set_mode(ctrl_t *ctrl, ctrl_mode_t mode);
 void ctrl_step(ctrl_t *ctrl, sim_t *sim, uint32_t dt_ms);
 uint32_t ctrl_remaining_ms(const ctrl_t *ctrl);
+ctrl_walk_t ctrl_walk(const ctrl_t *ctrl);
+/* An ambulance on one road: both modes bring its green round through the
+ * normal walk clearance, yellow and all-red, and hold it. */
+void ctrl_emergency(ctrl_t *ctrl, int north_south);
 uint8_t ctrl_leds(const ctrl_t *ctrl);
 const char *ctrl_phase_name(ctrl_phase_t phase);
 const char *ctrl_mode_name(ctrl_mode_t mode);

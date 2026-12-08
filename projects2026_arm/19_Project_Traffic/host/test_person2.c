@@ -29,7 +29,9 @@ static int safe_mask(uint8_t mask)
     int ns_go = (mask & (LED_NS_G | LED_NS_Y)) != 0u;
     int ew_go = (mask & (LED_EW_G | LED_EW_Y)) != 0u;
     int ped_go = (mask & LED_PED_G) != 0u;
-    return !(ns_go && ew_go) && !(ped_go && (ns_go || ew_go));
+    int one_green = ((mask & LED_NS_G) != 0u) != ((mask & LED_EW_G) != 0u);
+    return !(ns_go && ew_go) &&
+           !(ped_go && (!one_green || (mask & (LED_NS_Y | LED_EW_Y))));
 }
 
 static void advance(ctrl_t *ctrl, sim_t *sim, uint32_t ms)
@@ -62,9 +64,8 @@ static void test_fixed_clearance(void)
     sim_init(&sim, 2u, SCEN_BALANCED, 500u);
     ctrl_init(&ctrl, MODE_FIXED);
     advance(&ctrl, &sim, CTRL_ALL_RED_MS);
-    CHECK(ctrl.phase == PH_PED_WALK, "fixed cycle starts with pedestrian phase");
-    advance(&ctrl, &sim, CTRL_FIXED_PED_MS + CTRL_PED_CLEAR_MS);
-    CHECK(ctrl.phase == PH_NS_GREEN, "fixed mode starts N-S after walk clearance");
+    CHECK(ctrl.phase == PH_NS_GREEN && ctrl_walk(&ctrl) == CTRL_WALK_ON,
+          "fixed mode starts N-S with the walk beside it");
     advance(&ctrl, &sim, CTRL_FIXED_GREEN_MS);
     CHECK(ctrl.phase == PH_NS_YELLOW, "fixed green ends in yellow");
     advance(&ctrl, &sim, CTRL_YELLOW_MS - APP_PERIOD_MS);
@@ -114,15 +115,16 @@ static void test_adaptive_starvation_and_pedestrian(void)
     ctrl_init(&ctrl, MODE_ADAPTIVE);
     advance(&ctrl, &sim, CTRL_ALL_RED_MS);
     sim.q_ped = 1u;
+    sim.q_ped_ns = 0u;
     sim.ped_req = 1u;
     sim.age_ped_ms = CTRL_ADAPT_STARVE_MS;
-    advance(&ctrl, &sim, CTRL_ADAPT_MIN_GREEN_MS);
+    advance(&ctrl, &sim, CTRL_ADAPT_STARVE_GREEN_MS);
     CHECK(ctrl.phase == PH_NS_YELLOW, "aged pedestrian demand ends vehicle green");
     advance(&ctrl, &sim, CTRL_YELLOW_MS);
-    CHECK(ctrl.phase == PH_ALL_RED_NS, "yellow is followed by all-red before walk");
+    CHECK(ctrl.phase == PH_ALL_RED_NS, "yellow is followed by all-red before the other green");
     advance(&ctrl, &sim, CTRL_ALL_RED_MS);
-    CHECK(ctrl.phase == PH_PED_WALK,
-          "due pedestrians walk right after this road's clearance, not a cycle later");
+    CHECK(ctrl.phase == PH_EW_GREEN && ctrl_walk(&ctrl) == CTRL_WALK_ON,
+          "waiting pedestrians walk with the very next green beside them");
 }
 
 static void test_adaptive_skips_empty_walk(void)
@@ -136,10 +138,10 @@ static void test_adaptive_skips_empty_walk(void)
     ctrl_init(&ctrl, MODE_ADAPTIVE);
     for (uint32_t t = 0u; t < 46000u; t += APP_PERIOD_MS) {
         ctrl_step(&ctrl, &sim, APP_PERIOD_MS);
-        walk_steps += ctrl.phase == PH_PED_WALK;
+        walk_steps += ctrl_walk(&ctrl) == CTRL_WALK_ON;
     }
     CHECK(walk_steps == 0u && ctrl.ped_skips > 0u,
-    "adaptive mode skips empty pedestrian phases while vehicles wait");
+    "adaptive mode gives no walk when nobody waits");
 }
 
 static void test_led_invariant_fuzz(void)

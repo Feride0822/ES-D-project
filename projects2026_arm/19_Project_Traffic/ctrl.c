@@ -13,6 +13,8 @@ static void enter_phase(ctrl_t *ctrl, ctrl_phase_t phase, uint32_t duration_ms)
     ctrl->phase = (uint8_t)phase;
     ctrl->phase_ms = 0u;
     ctrl->target_ms = duration_ms;
+    ctrl->walk_at_ms = 0u;
+    ctrl->walk_ms = 0u;
 }
 
 static int mode_is_valid(ctrl_mode_t mode)
@@ -20,38 +22,45 @@ static int mode_is_valid(ctrl_mode_t mode)
     return mode == MODE_FIXED || mode == MODE_ADAPTIVE;
 }
 
-static int ped_due(const sim_t *sim)
+/* People waiting for the crossings that open with this green. */
+static uint8_t peds_with(const sim_t *sim, int north_south)
 {
-    if (!sim->ped_req) {
-        return 0;
-    }
-
-    return sim->q_ped >= 2u ||
-           sim->age_ped_ms >= CTRL_ADAPT_PED_WAIT_MS ||
-           (sim->q_ns == 0u && sim->q_ew == 0u);
+    uint8_t ns = sim->q_ped_ns < sim->q_ped ? sim->q_ped_ns : sim->q_ped;
+    return north_south ? ns : (uint8_t)(sim->q_ped - ns);
 }
 
-static uint32_t ped_duration(const ctrl_t *ctrl, const sim_t *sim)
+static uint32_t walk_duration(const ctrl_t *ctrl, uint8_t waiting)
 {
     if (ctrl->mode == MODE_FIXED) {
         return CTRL_FIXED_PED_MS;
     }
-    uint32_t ms = CTRL_ADAPT_PED_BASE_MS + CTRL_ADAPT_PED_EACH_MS * sim->q_ped;
+    uint32_t ms = CTRL_ADAPT_PED_BASE_MS + CTRL_ADAPT_PED_EACH_MS * waiting;
     if (ms < CTRL_ADAPT_PED_MIN_MS) { ms = CTRL_ADAPT_PED_MIN_MS; }
     if (ms > CTRL_ADAPT_PED_MAX_MS) { ms = CTRL_ADAPT_PED_MAX_MS; }
     return ms;
 }
 
-static void enter_vehicle_green(ctrl_t *ctrl, int north_south)
+/* When this green's walk and flashing clearance are over. */
+static uint32_t walk_end(const ctrl_t *ctrl)
 {
-    if (north_south) {
-        enter_phase(ctrl, PH_NS_GREEN,
-                    ctrl->mode == MODE_FIXED ? CTRL_FIXED_GREEN_MS :
-                                                CTRL_ADAPT_MIN_GREEN_MS);
+    return ctrl->walk_ms ?
+           ctrl->walk_at_ms + ctrl->walk_ms + CTRL_PED_CLEAR_MS : 0u;
+}
+
+static void enter_vehicle_green(ctrl_t *ctrl, const sim_t *sim, int north_south)
+{
+    uint8_t waiting = peds_with(sim, north_south);
+
+    enter_phase(ctrl, north_south ? PH_NS_GREEN : PH_EW_GREEN,
+                ctrl->mode == MODE_FIXED ? CTRL_FIXED_GREEN_MS :
+                                           CTRL_ADAPT_MIN_GREEN_MS);
+    if (ctrl->mode == MODE_FIXED || waiting > 0u) {
+        ctrl->walk_ms = walk_duration(ctrl, waiting);
+        if (ctrl->target_ms < walk_end(ctrl)) {
+            ctrl->target_ms = walk_end(ctrl);
+        }
     } else {
-        enter_phase(ctrl, PH_EW_GREEN,
-                    ctrl->mode == MODE_FIXED ? CTRL_FIXED_GREEN_MS :
-                                                CTRL_ADAPT_MIN_GREEN_MS);
+        ctrl->ped_skips++;
     }
 }
 
@@ -61,35 +70,42 @@ static int adaptive_should_end_green(ctrl_t *ctrl, const sim_t *sim,
     uint8_t active = north_south ? sim->q_ns : sim->q_ew;
     uint8_t other = north_south ? sim->q_ew : sim->q_ns;
     uint32_t other_age = north_south ? sim->age_ew_ms : sim->age_ns_ms;
-    int pedestrian_due = ped_due(sim);
+    uint8_t other_peds = peds_with(sim, !north_south);
+    int wanted = other > 0u || other_peds > 0u;
 
-    if (ctrl->phase_ms < CTRL_ADAPT_MIN_GREEN_MS) {
+    /* Nobody wants the other road: a late arrival here may start a new walk. */
+    uint8_t waiting = peds_with(sim, north_south);
+    if (!wanted && waiting > 0u && ctrl->phase_ms >= walk_end(ctrl)) {
+        uint32_t walk = walk_duration(ctrl, waiting);
+        if (ctrl->phase_ms + walk + CTRL_PED_CLEAR_MS <= CTRL_ADAPT_MAX_GREEN_MS) {
+            ctrl->walk_at_ms = ctrl->phase_ms;
+            ctrl->walk_ms = walk;
+            if (ctrl->target_ms < walk_end(ctrl)) {
+                ctrl->target_ms = walk_end(ctrl);
+            }
+        }
+    }
+
+    /* Never turn yellow while people have the walk or are still crossing. */
+    if (ctrl->phase_ms < CTRL_ADAPT_MIN_GREEN_MS ||
+        ctrl->phase_ms < walk_end(ctrl)) {
         return 0;
     }
     if (ctrl->phase_ms >= CTRL_ADAPT_MAX_GREEN_MS) {
         return 1;
     }
 
-    if (other == 0u && !pedestrian_due) {
-        ctrl->target_ms = add_ms(ctrl->phase_ms, CTRL_ADAPT_EXTEND_MS);
-        if (ctrl->target_ms > CTRL_ADAPT_MAX_GREEN_MS) {
-            ctrl->target_ms = CTRL_ADAPT_MAX_GREEN_MS;
-        }
-        return 0;
-    }
-
-    /* Gap-out: nobody left to serve here and someone is waiting elsewhere.
-     * Holding the green for a lone car on the other road only makes it wait. */
-    if (active == 0u && (other > 0u || pedestrian_due)) {
+    /* Gap-out: no car left here and someone is waiting elsewhere. */
+    if (wanted && active == 0u) {
         ctrl->gap_outs++;
         return 1;
     }
-    /* Under saturation both vehicle ages stay past the cap, so without a floor
-     * every green is cut to the minimum and time is lost to yellow and all-red.
-     * A starved pedestrian still ends the green at the minimum. */
-    if ((ctrl->phase_ms >= CTRL_ADAPT_STARVE_GREEN_MS &&
-         other_age >= CTRL_ADAPT_STARVE_MS) ||
-        sim->age_ped_ms >= CTRL_ADAPT_STARVE_MS) {
+    /* Under saturation the waiting ages stay past the cap, so without a floor
+     * every green is cut to the minimum and time is lost to yellow and
+     * all-red.  Cars and people alike cut only a green that has run a while. */
+    if (ctrl->phase_ms >= CTRL_ADAPT_STARVE_GREEN_MS &&
+        (other_age >= CTRL_ADAPT_STARVE_MS ||
+         (other_peds > 0u && sim->age_ped_ms >= CTRL_ADAPT_STARVE_MS))) {
         return 1;
     }
     uint32_t next_target = add_ms(ctrl->phase_ms, CTRL_ADAPT_EXTEND_MS);
@@ -102,6 +118,38 @@ static int adaptive_should_end_green(ctrl_t *ctrl, const sim_t *sim,
     return 0;
 }
 
+void ctrl_emergency(ctrl_t *ctrl, int north_south)
+{
+    if (ctrl == 0 || ctrl->emergency != 0u) {
+        return;                              /* one ambulance at a time */
+    }
+    ctrl->emergency = north_south ? 1u : 2u;
+    ctrl->emergency_ms = 0u;
+}
+
+/* A green while an ambulance is on its way or passing.  1 = turn yellow. */
+static int emergency_green(ctrl_t *ctrl, int north_south, uint32_t dt_ms)
+{
+    if (ctrl->emergency == (north_south ? 1u : 2u)) {
+        ctrl->emergency_ms = add_ms(ctrl->emergency_ms, dt_ms);
+        if (ctrl->emergency_ms >= CTRL_EMERGENCY_HOLD_MS &&
+            ctrl->phase_ms >= walk_end(ctrl)) {
+            ctrl->emergency = 0u;
+        }
+        ctrl->target_ms = add_ms(ctrl->phase_ms, ctrl->emergency ?
+                          CTRL_EMERGENCY_HOLD_MS - (ctrl->emergency_ms < CTRL_EMERGENCY_HOLD_MS ?
+                          ctrl->emergency_ms : CTRL_EMERGENCY_HOLD_MS) : 0u);
+        return 0;
+    }
+    /* The other road is green: end it, but let people finish crossing. */
+    if (ctrl_walk(ctrl) == CTRL_WALK_ON) {
+        ctrl->walk_ms = ctrl->phase_ms - ctrl->walk_at_ms;
+        if (ctrl->walk_ms == 0u) { ctrl->walk_ms = 1u; }
+    }
+    ctrl->target_ms = walk_end(ctrl);
+    return ctrl->phase_ms >= walk_end(ctrl);
+}
+
 void ctrl_init(ctrl_t *ctrl, ctrl_mode_t mode)
 {
     if (ctrl == 0) {
@@ -112,6 +160,8 @@ void ctrl_init(ctrl_t *ctrl, ctrl_mode_t mode)
     ctrl->cycles = 0u;
     ctrl->ped_skips = 0u;
     ctrl->gap_outs = 0u;
+    ctrl->emergency = 0u;
+    ctrl->emergency_ms = 0u;
     enter_phase(ctrl, PH_ALL_RED_EW, CTRL_ALL_RED_MS);
 }
 
@@ -137,7 +187,11 @@ void ctrl_step(ctrl_t *ctrl, sim_t *sim, uint32_t dt_ms)
 
     switch ((ctrl_phase_t)ctrl->phase) {
     case PH_NS_GREEN:
-        if (ctrl->mode == MODE_FIXED) {
+        if (ctrl->emergency) {
+            if (emergency_green(ctrl, 1, dt_ms)) {
+                enter_phase(ctrl, PH_NS_YELLOW, CTRL_YELLOW_MS);
+            }
+        } else if (ctrl->mode == MODE_FIXED) {
             if (ctrl->phase_ms >= CTRL_FIXED_GREEN_MS) {
                 enter_phase(ctrl, PH_NS_YELLOW, CTRL_YELLOW_MS);
             }
@@ -154,26 +208,21 @@ void ctrl_step(ctrl_t *ctrl, sim_t *sim, uint32_t dt_ms)
 
     case PH_ALL_RED_NS:
         if (ctrl->phase_ms >= CTRL_ALL_RED_MS) {
-            if (ctrl->mode == MODE_FIXED) {
-                enter_vehicle_green(ctrl, 0);
-            } else if (ped_due(sim)) {
-                /* Pedestrians may cross after either road's green, so a
-                 * due request waits half a cycle at most, not a whole one. */
-                enter_phase(ctrl, PH_PED_WALK, ped_duration(ctrl, sim));
-            } else if (sim->q_ew > 0u) {
-                enter_vehicle_green(ctrl, 0);
-            } else if (sim->ped_req) {
-                enter_phase(ctrl, PH_PED_WALK, ped_duration(ctrl, sim));
-            } else if (sim->q_ns > 0u) {
-                enter_vehicle_green(ctrl, 1);
-            } else {
-                enter_vehicle_green(ctrl, 0);
-            }
+            /* Adaptive stays with N-S only if nobody wants E-W. */
+            int back = ctrl->mode == MODE_ADAPTIVE &&
+                       sim->q_ew == 0u && peds_with(sim, 0) == 0u &&
+                       (sim->q_ns > 0u || peds_with(sim, 1) > 0u);
+            if (ctrl->emergency) { back = ctrl->emergency == 1u; }
+            enter_vehicle_green(ctrl, sim, back);
         }
         break;
 
     case PH_EW_GREEN:
-        if (ctrl->mode == MODE_FIXED) {
+        if (ctrl->emergency) {
+            if (emergency_green(ctrl, 0, dt_ms)) {
+                enter_phase(ctrl, PH_EW_YELLOW, CTRL_YELLOW_MS);
+            }
+        } else if (ctrl->mode == MODE_FIXED) {
             if (ctrl->phase_ms >= CTRL_FIXED_GREEN_MS) {
                 enter_phase(ctrl, PH_EW_YELLOW, CTRL_YELLOW_MS);
             }
@@ -190,37 +239,12 @@ void ctrl_step(ctrl_t *ctrl, sim_t *sim, uint32_t dt_ms)
 
     case PH_ALL_RED_EW:
         if (ctrl->phase_ms >= CTRL_ALL_RED_MS) {
+            int back = ctrl->mode == MODE_ADAPTIVE &&
+                       sim->q_ns == 0u && peds_with(sim, 1) == 0u &&
+                       (sim->q_ew > 0u || peds_with(sim, 0) > 0u);
             ctrl->cycles++;
-            if (ctrl->mode == MODE_FIXED) {
-                enter_phase(ctrl, PH_PED_WALK, CTRL_FIXED_PED_MS);
-            } else if (ped_due(sim)) {
-                ctrl->cycles++;
-                enter_phase(ctrl, PH_PED_WALK, ped_duration(ctrl, sim));
-            } else {
-                ctrl->ped_skips++;
-                if (sim->q_ns > 0u || sim->q_ew == 0u) {
-                    enter_vehicle_green(ctrl, 1);
-                } else {
-                    enter_vehicle_green(ctrl, 0);
-                }
-            }
-        }
-        break;
-
-    case PH_PED_WALK:
-        if (ctrl->phase_ms >= ctrl->target_ms) {
-            enter_phase(ctrl, PH_PED_CLEAR, CTRL_PED_CLEAR_MS);
-        }
-        break;
-
-    case PH_PED_CLEAR:
-        if (ctrl->phase_ms >= CTRL_PED_CLEAR_MS) {
-            if (ctrl->mode == MODE_ADAPTIVE &&
-                sim->q_ew > sim->q_ns && sim->q_ew > 0u) {
-                enter_vehicle_green(ctrl, 0);
-            } else {
-                enter_vehicle_green(ctrl, 1);
-            }
+            enter_vehicle_green(ctrl, sim, ctrl->emergency ?
+                                ctrl->emergency == 1u : !back);
         }
         break;
 
@@ -239,23 +263,39 @@ uint32_t ctrl_remaining_ms(const ctrl_t *ctrl)
     return ctrl->target_ms - ctrl->phase_ms;
 }
 
+ctrl_walk_t ctrl_walk(const ctrl_t *ctrl)
+{
+    if (ctrl == 0 || ctrl->walk_ms == 0u ||
+        (ctrl->phase != PH_NS_GREEN && ctrl->phase != PH_EW_GREEN) ||
+        ctrl->phase_ms < ctrl->walk_at_ms || ctrl->phase_ms >= walk_end(ctrl)) {
+        return CTRL_WALK_OFF;
+    }
+    return ctrl->phase_ms < ctrl->walk_at_ms + ctrl->walk_ms ?
+           CTRL_WALK_ON : CTRL_WALK_CLEAR;
+}
+
 uint8_t ctrl_leds(const ctrl_t *ctrl)
 {
     if (ctrl == 0) {
         return LED_SAFE_ALL_RED;
     }
 
+    /* One walk LED pair for both directions: it speaks for the crossings
+     * beside whichever road is green. */
+    uint8_t ped = LED_PED_R;
+    if (ctrl_walk(ctrl) == CTRL_WALK_ON) {
+        ped = LED_PED_G;
+    } else if (ctrl_walk(ctrl) == CTRL_WALK_CLEAR) {
+        ped = ((ctrl->phase_ms / 250u) & 1u) ? LED_PED_R : 0u;
+    }
+
     switch ((ctrl_phase_t)ctrl->phase) {
-    case PH_NS_GREEN:   return LED_NS_G | LED_EW_R | LED_PED_R;
+    case PH_NS_GREEN:   return (uint8_t)(LED_NS_G | LED_EW_R | ped);
     case PH_NS_YELLOW:  return LED_NS_Y | LED_EW_R | LED_PED_R;
     case PH_ALL_RED_NS: return LED_NS_R | LED_EW_R | LED_PED_R;
-    case PH_EW_GREEN:   return LED_NS_R | LED_EW_G | LED_PED_R;
+    case PH_EW_GREEN:   return (uint8_t)(LED_NS_R | LED_EW_G | ped);
     case PH_EW_YELLOW:  return LED_NS_R | LED_EW_Y | LED_PED_R;
     case PH_ALL_RED_EW: return LED_NS_R | LED_EW_R | LED_PED_R;
-    case PH_PED_WALK:   return LED_NS_R | LED_EW_R | LED_PED_G;
-    case PH_PED_CLEAR:
-        return (uint8_t)(LED_NS_R | LED_EW_R |
-                         (((ctrl->phase_ms / 250u) & 1u) ? LED_PED_R : 0u));
     case PH_COUNT:
     default:
         return LED_SAFE_ALL_RED;
@@ -271,8 +311,6 @@ const char *ctrl_phase_name(ctrl_phase_t phase)
     case PH_ALL_RED_EW: return "ALLR";
     case PH_EW_GREEN:   return "EW-G";
     case PH_EW_YELLOW:  return "EW-Y";
-    case PH_PED_WALK:   return "WALK";
-    case PH_PED_CLEAR:  return "CLR";
     case PH_COUNT:
     default:            return "SAFE";
     }

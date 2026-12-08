@@ -181,6 +181,10 @@ void task_shell(void *arg)
             os_mutex_lock(&app_lock); app_set_scenario(SCEN_RUSH_PEAK); os_mutex_unlock(&app_lock);
             say("scenario: RUSH PEAK (120s cycle)\n");
         }
+        else if (strcmp(line, "emergency ns") == 0 || strcmp(line, "emergency ew") == 0) {
+            os_mutex_lock(&app_lock); app_emergency(line[10] == 'n'); os_mutex_unlock(&app_lock);
+            say("emergency: ambulance, priority green on its way\n");
+        }
         else if (strcmp(line, "spawn ns") == 0) {
             os_mutex_lock(&app_lock); app_spawn(3, 0, 0); os_mutex_unlock(&app_lock);
             say("spawned +3 N-S vehicles\n");

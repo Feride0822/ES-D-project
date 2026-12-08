@@ -86,7 +86,9 @@ static int leds_safe(uint8_t mask)
     int ew_go  = (mask & (LED_EW_G | LED_EW_Y)) != 0;
     int ped_go = (mask & LED_PED_G) != 0;
     if (ns_go && ew_go) { return 0; }
-    if (ped_go && (ns_go || ew_go)) { return 0; }
+    /* Walk only beside exactly one steady green, never with a yellow. */
+    if (ped_go && (((mask & LED_NS_G) != 0) == ((mask & LED_EW_G) != 0))) { return 0; }
+    if (ped_go && (mask & (LED_NS_Y | LED_EW_Y))) { return 0; }
     return 1;
 }
 
@@ -98,14 +100,21 @@ static void test_safety_fuzz(void)
     const uint32_t n = 3600u * 1000u / APP_PERIOD_MS;
     uint32_t unsafe = 0u, bad_trans = 0u;
     uint8_t prev_phase = app_state()->ctrl.phase;
+    ctrl_walk_t prev_walk = CTRL_WALK_OFF;
+    uint32_t cut_walks = 0u;
     for (uint32_t i = 0; i < n; i++) {
         pad_t p = pad_random();
         app_step(APP_PERIOD_MS, &p);
         uint8_t mask = app_led_mask();
         if (!leds_safe(mask)) { unsafe++; }
         uint8_t cur_phase = app_state()->ctrl.phase;
+        if ((cur_phase == PH_NS_YELLOW || cur_phase == PH_EW_YELLOW) &&
+            cur_phase != prev_phase && prev_walk == CTRL_WALK_ON) {
+            cut_walks++;
+        }
+        prev_walk = ctrl_walk(&app_state()->ctrl);
         if (cur_phase != prev_phase) {
-            /* Direct jump from NS_GREEN to EW_GREEN or PED_WALK is illegal. */
+            /* A green may only end through its yellow. */
             if (prev_phase == PH_NS_GREEN && cur_phase != PH_NS_YELLOW && !(p.pressed & (PAD_A | PAD_B))) {
                 bad_trans++;
             }
@@ -117,6 +126,8 @@ static void test_safety_fuzz(void)
     }
     CHECK(unsafe == 0u, "conflicting green/yellow/walk LEDs on %lu/%lu steps",
           (unsigned long)unsafe, (unsigned long)n);
+    CHECK(cut_walks == 0u, "walk cut straight to yellow without clearance: %lu",
+          (unsigned long)cut_walks);
     CHECK(bad_trans == 0u, "illegal green-to-conflict transitions: %lu",
           (unsigned long)bad_trans);
 }
@@ -136,7 +147,7 @@ static void test_ped_skip(void)
     for (uint32_t t = 0; t < 60000u; t += APP_PERIOD_MS) {
         ctrl_step(&ctrl, &sim, APP_PERIOD_MS);
         sim.q_ns = 3; sim.q_ew = 3; sim.q_ped = 0; sim.ped_req = 0;
-        if (ctrl.phase == PH_PED_WALK) { adapt_walk++; }
+        if (ctrl_walk(&ctrl) == CTRL_WALK_ON) { adapt_walk++; }
     }
     uint32_t adapt_skips = ctrl.ped_skips;
 
@@ -147,7 +158,7 @@ static void test_ped_skip(void)
     for (uint32_t t = 0; t < 60000u; t += APP_PERIOD_MS) {
         ctrl_step(&ctrl, &sim, APP_PERIOD_MS);
         sim.q_ns = 3; sim.q_ew = 3; sim.q_ped = 0; sim.ped_req = 0;
-        if (ctrl.phase == PH_PED_WALK) { fixed_walk++; }
+        if (ctrl_walk(&ctrl) == CTRL_WALK_ON) { fixed_walk++; }
     }
 
     CHECK(adapt_walk == 0u && adapt_skips > 0u,
@@ -202,7 +213,7 @@ static void test_anti_starvation(void)
         sim_step(&sim, APP_PERIOD_MS,
                  ctrl.phase == PH_NS_GREEN,
                  ctrl.phase == PH_EW_GREEN,
-                 ctrl.phase == PH_PED_WALK);
+                 ctrl_walk(&ctrl) == CTRL_WALK_ON);
         /* Keep N-S continuously saturated */
         if (sim.q_ns < 8u) { sim_add_veh_ns(&sim, 2u); }
         if (ctrl.phase == PH_EW_GREEN && ew_served_at == 0u) {
@@ -232,7 +243,7 @@ static void run_benchmark(ctrl_mode_t mode, sim_scenario_t scen, uint16_t knob,
         sim_step(&sim, APP_PERIOD_MS,
                  ctrl.phase == PH_NS_GREEN,
                  ctrl.phase == PH_EW_GREEN,
-                 ctrl.phase == PH_PED_WALK);
+                 ctrl_walk(&ctrl) == CTRL_WALK_ON);
     }
     out->avg_all  = sim_avg_all_wait_ms(&sim);
     out->avg_ns   = sim_avg_ns_wait_ms(&sim);
@@ -391,7 +402,7 @@ static void test_sim_validation(void)
         sim_step(&sim, APP_PERIOD_MS,
                  ctrl.phase == PH_NS_GREEN,
                  ctrl.phase == PH_EW_GREEN,
-                 ctrl.phase == PH_PED_WALK);
+                 ctrl_walk(&ctrl) == CTRL_WALK_ON);
     }
     /* Expected over 3600 s at 420 / 90 / 45 mHz: ~1512 NS, ~324 EW, ~162 Ped */
     CHECK(sim.arrived_ns > 1300u && sim.arrived_ns < 1750u &&
@@ -481,6 +492,43 @@ static void test_sweep(void)
     }
 }
 
+/* [12] Emergency vehicle: quick green, never an unsafe shortcut */
+static void test_emergency(void)
+{
+    printf("\n[12] emergency vehicle: green within 8 s from any moment, both modes\n");
+    uint32_t unsafe = 0u, late = 0u, stuck = 0u, cut = 0u, worst = 0u;
+    for (uint32_t i = 0; i < 400u; i++) {
+        app_init(i + 1u);
+        app_set_mode((i & 1u) ? MODE_FIXED : MODE_ADAPTIVE);
+        pad_t p = pad_idle();
+        for (uint32_t k = 0; k < 50u + i * 7u; k++) { app_step(APP_PERIOD_MS, &p); }
+        int ns = (i >> 1) & 1u;
+        uint8_t want = ns ? PH_NS_GREEN : PH_EW_GREEN;
+        app_emergency(ns);
+        uint32_t t = 0u, got = 0u, passed = 0u;
+        uint8_t prev = app_state()->ctrl.phase;
+        ctrl_walk_t walk = ctrl_walk(&app_state()->ctrl);
+        for (; app_state()->ctrl.emergency && t < 30000u; t += APP_PERIOD_MS) {
+            app_step(APP_PERIOD_MS, &p);
+            uint8_t now = app_state()->ctrl.phase;
+            if (!leds_safe(app_led_mask())) { unsafe++; }
+            if (now != prev && (now == PH_NS_YELLOW || now == PH_EW_YELLOW) &&
+                walk == CTRL_WALK_ON) { cut++; }
+            if (now == want) { if (!got) { got = t + 1u; } passed += APP_PERIOD_MS; }
+            prev = now;
+            walk = ctrl_walk(&app_state()->ctrl);
+        }
+        if (!got || got > 8000u) { late++; }
+        if (got > worst) { worst = got; }
+        if (app_state()->ctrl.emergency || passed < CTRL_EMERGENCY_HOLD_MS - 100u) { stuck++; }
+    }
+    CHECK(unsafe == 0u && cut == 0u, "unsafe LEDs %lu, walks cut to yellow %lu",
+          (unsigned long)unsafe, (unsigned long)cut);
+    CHECK(late == 0u && stuck == 0u,
+          "400 calls: worst wait for green %lu ms, late %lu, short or stuck %lu",
+          (unsigned long)worst, (unsigned long)late, (unsigned long)stuck);
+}
+
 int main(void)
 {
     printf("host verification tests for \"%s\" (Adaptive Traffic Intersection)\n", APP_NAME);
@@ -495,6 +543,7 @@ int main(void)
     test_sim_validation();
     test_partial_repaint();
     test_sweep();
+    test_emergency();
     printf("\n%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

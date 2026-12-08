@@ -32,6 +32,7 @@ void sim_reset_stats(sim_t *sim, uint32_t seed)
     sim->q_ew = 2u;
     sim->q_ped = 0u;
     sim->ped_req = 0u;
+    sim->q_ped_ns = 0u;
     sim->age_ns_ms = sim->age_ew_ms = sim->age_ped_ms = 0u;
 
     sim->arrived_ns = 2u;
@@ -92,7 +93,13 @@ void sim_add_veh_ew(sim_t *sim, uint8_t count)
 
 void sim_add_ped(sim_t *sim, uint8_t count)
 {
+    /* Newcomers take the two crossing directions in turn (no extra random
+     * numbers, so a seed still gives the same arrivals). */
+    uint8_t before = sim->q_ped;
+    uint32_t turn = sim->arrived_ped & 1u;
     enqueue(&sim->q_ped, &sim->arrived_ped, &sim->dropped_ped, count);
+    sim->q_ped_ns = (uint8_t)(sim->q_ped_ns +
+                              ((uint32_t)(sim->q_ped - before) + 1u - turn) / 2u);
     if (sim->q_ped > 0u) {
         sim->ped_req = 1u;
     }
@@ -190,11 +197,19 @@ void sim_step(sim_t *sim, uint32_t dt_ms,
                     &sim->q_ew, &sim->disch_ew_ms, &sim->served_ew, &sim->age_ew_ms);
     sim->served_veh = sim->served_ns + sim->served_ew;
 
-    if (ped_walk) {
-        sim->ped_req = 0u;
-    }
-    discharge_queue(ped_walk, dt_ms, 0u, PED_DISCHARGE_MS,
-                    &sim->q_ped, &sim->disch_ped_ms, &sim->served_ped, &sim->age_ped_ms);
+    /* People: only the direction beside the green road crosses. */
+    if (sim->q_ped_ns > sim->q_ped) { sim->q_ped_ns = sim->q_ped; }
+    uint8_t other = (uint8_t)(sim->q_ped - sim->q_ped_ns);
+    uint8_t group = ns_green ? sim->q_ped_ns : other;
+    uint32_t age = sim->age_ped_ms;
+    discharge_queue(ped_walk && (ns_green || ew_green), dt_ms,
+                    0u, PED_DISCHARGE_MS,
+                    &group, &sim->disch_ped_ms, &sim->served_ped, &age);
+    if (ns_green) { sim->q_ped_ns = group; } else { other = group; }
+    sim->q_ped = (uint8_t)(sim->q_ped_ns + other);
+    /* An emptied group must not forget how long the other one has waited. */
+    if (group > 0u) { sim->age_ped_ms = age; }
+    sim->ped_req = sim->q_ped > 0u;
 
     /* Accumulate waiting times in 64-bit integrals (Little's Law). */
     uint64_t ns_inc = (uint64_t)sim->q_ns * dt_ms;

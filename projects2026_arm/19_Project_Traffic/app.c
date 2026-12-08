@@ -112,6 +112,12 @@ void app_spawn(int ns, int ew, int ped)
     }
 }
 
+void app_emergency(int north_south)
+{
+    ctrl_emergency(&state.ctrl, north_south);
+    app_sound(1500u, 200u);
+}
+
 void app_step(uint32_t dt_ms, const pad_t *pad)
 {
     if (pad == 0) {
@@ -163,16 +169,16 @@ void app_step(uint32_t dt_ms, const pad_t *pad)
 
     state.time_ms += dt_ms;
 
-    uint8_t previous_phase = state.ctrl.phase;
+    ctrl_walk_t previous_walk = ctrl_walk(&state.ctrl);
     ctrl_step(&state.ctrl, &state.sim, dt_ms);
-    if (state.ctrl.phase == PH_PED_WALK && previous_phase != PH_PED_WALK) {
+    if (ctrl_walk(&state.ctrl) == CTRL_WALK_ON && previous_walk != CTRL_WALK_ON) {
         app_sound(1100u, 50u);
     }
 
     sim_step(&state.sim, dt_ms,
              state.ctrl.phase == PH_NS_GREEN,
              state.ctrl.phase == PH_EW_GREEN,
-             state.ctrl.phase == PH_PED_WALK);
+             ctrl_walk(&state.ctrl) == CTRL_WALK_ON);
 }
 
 void app_draw(void)
@@ -194,7 +200,7 @@ int app_telemetry(char *body, size_t capacity)
                         average : state.last_adapt_wait_ms;
 
     return snprintf(body, capacity,
-                    "TRAF,%lu,%u,%u,%u,%lu,%u,%u,%u,%u,%lu,%lu,%lu,%lu,%lu",
+                    "TRAF,%lu,%u,%u,%u,%lu,%u,%u,%u,%u,%lu,%lu,%lu,%lu,%lu,%u,%u,%u",
                     (unsigned long)state.time_ms,
                     (unsigned)state.ctrl.mode,
                     (unsigned)state.sim.scenario,
@@ -208,5 +214,8 @@ int app_telemetry(char *body, size_t capacity)
                     (unsigned long)state.sim.max_wait_ms,
                     (unsigned long)(state.sim.served_veh + state.sim.served_ped),
                     (unsigned long)fixed,
-                    (unsigned long)adaptive);
+                    (unsigned long)adaptive,
+                    (unsigned)ctrl_walk(&state.ctrl),
+                    (unsigned)state.sim.q_ped_ns,
+                    (unsigned)state.ctrl.emergency);
 }

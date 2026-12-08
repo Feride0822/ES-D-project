@@ -52,7 +52,7 @@ enum { PRIO_SHELL = 1, PRIO_HEALTH = 1, PRIO_DISPLAY = 2,
 #define W_LEDS     96u
 #define W_TEL     272u
 #define W_DISP    224u
-#define W_HEALTH  240u
+#define W_HEALTH  232u
 #define W_SHELL   320u
 STACK(stk_input, W_INPUT);  STACK(stk_app, W_APP);        STACK(stk_leds, W_LEDS);
 STACK(stk_tel, W_TEL);      STACK(stk_disp, W_DISP);      STACK(stk_health, W_HEALTH);

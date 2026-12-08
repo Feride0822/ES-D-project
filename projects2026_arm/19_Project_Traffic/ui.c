@@ -48,8 +48,6 @@ static const char *phase_label(uint8_t phase)
     case PH_ALL_RED_EW: return "ALL RED";
     case PH_EW_GREEN:   return "E-W GO";
     case PH_EW_YELLOW:  return "E-W SLOW";
-    case PH_PED_WALK:   return "WALK";
-    case PH_PED_CLEAR:  return "PED CLEAR";
     default:            return "SAFE STOP";
     }
 }
@@ -155,7 +153,7 @@ static void draw_map(const app_state_t *s, uint8_t leds)
      * inverted during WALK and outlined while the button has been pressed. */
     const int px = ROAD_R + 2, py = ROAD_B + 2, pw = MAP_W - px, ph = OLED_H - py;
     int ink = OLED_ON;
-    if (s->ctrl.phase == PH_PED_WALK) {
+    if (ctrl_walk(&s->ctrl) == CTRL_WALK_ON) {
         oled_fill_rect(px, py, pw, ph, OLED_ON);
         ink = OLED_OFF;
     } else if (sim->ped_req) {

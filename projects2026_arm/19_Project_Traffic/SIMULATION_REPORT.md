@@ -31,7 +31,7 @@ This document provides the simulation methodology, arrival/discharge tables, fai
 
 - **Bounded queue capacity:** `SIM_MAX_QUEUE = 20` per approach (`q_ns`, `q_ew`, `q_ped`). When an arrival or manual spawn exceeds available space, `enqueue()` clamps to `SIM_MAX_QUEUE` and records lost demand in `dropped_ns`, `dropped_ew`, and `dropped_ped`.
 - **Vehicle discharge (`ns_green` / `ew_green`):** `STARTUP_LOST_MS = 600 ms` initial startup reaction lag per green phase, followed by `VEH_DISCHARGE_MS = 900 ms` headway (~1.11 veh/s saturation flow).
-- **Pedestrian discharge (`ped_walk`):** `0 ms` startup lag, `PED_DISCHARGE_MS = 450 ms` headway (~2.22 ped/s crossing flow); `ped_req` latches when `q_ped > 0` and clears on entering `PH_PED_WALK`.
+- **Pedestrian discharge (`ped_walk`):** `0 ms` startup lag, `PED_DISCHARGE_MS = 450 ms` headway (~2.22 ped/s crossing flow); newcomers take the two crossing directions in turn (`q_ped_ns` of `q_ped` walk with N-S green), and only the direction beside the green road crosses. `ped_req` is 1 while anyone waits.
 
 ---
 
@@ -50,15 +50,17 @@ Measured with `host/run.sh` (`seed = 2026`, `knob = 500`, `600,000 ms` = 10 simu
 
 | Scenario | Mode | Overall Avg (ms) | N-S Avg (ms) | E-W Avg (ms) | Ped Avg (ms) | Max Wait (ms) | Served | Wait Reduction |
 |---|---|---|---|---|---|---|---|---|
-| **BALANCED** | Fixed | 12,816 | 14,248 | 12,037 | 9,912 | 117,180 | 306 | — |
-| **BALANCED** | Adaptive | **8,128** | 8,084 | 7,782 | 9,759 | 25,060 | 311 | **36%** |
-| **ASYM N-S** | Fixed | 34,664 | 43,946 | 10,775 | 10,413 | 428,060 | 257 | — |
-| **ASYM N-S** | Adaptive | **8,051** | 7,278 | 9,293 | 13,020 | 22,940 | 298 | **76%** |
-| **PED-HEAVY** | Fixed | 12,752 | 13,095 | 11,893 | 13,237 | 69,180 | 375 | — |
-| **PED-HEAVY** | Adaptive | **8,951** | 10,546 | 8,443 | 7,927 | 35,740 | 377 | **29%** |
-| **RUSH-PEAK** | Fixed | 17,260 | 17,089 | 19,242 | 10,956 | 94,940 | 348 | — |
-| **RUSH-PEAK** | Adaptive | **7,781** | 7,916 | 7,144 | 9,569 | 38,120 | 350 | **54%** |
+| **BALANCED** | Fixed | 7,185 | 7,310 | 6,418 | 9,857 | 59,540 | 311 | — |
+| **BALANCED** | Adaptive | **5,836** | 5,373 | 6,107 | 6,698 | 28,500 | 312 | **18%** |
+| **ASYM N-S** | Fixed | 13,441 | 15,698 | 6,081 | 8,885 | 153,420 | 297 | — |
+| **ASYM N-S** | Adaptive | **5,344** | 4,963 | 6,757 | 5,654 | 18,200 | 301 | **60%** |
+| **PED-HEAVY** | Fixed | 7,524 | 7,197 | 6,441 | 8,849 | 152,290 | 379 | — |
+| **PED-HEAVY** | Adaptive | **5,871** | 5,546 | 5,865 | 6,182 | 56,690 | 381 | **21%** |
+| **RUSH-PEAK** | Fixed | 10,587 | 9,112 | 12,084 | 9,803 | 50,980 | 352 | — |
+| **RUSH-PEAK** | Adaptive | **6,560** | 6,734 | 6,081 | 7,689 | 33,000 | 352 | **38%** |
 
 **Fairness observations:**
-- In **ASYM N-S**, Fixed timing severely starves the main N-S arterial (`43,946 ms` avg, `428,060 ms` max wait) because it allocates equal 10 s greens and mandatory 5 s ped phases; Adaptive drops N-S wait by 83% while keeping E-W (`9,293 ms`) and Ped (`13,020 ms`) well below the 18 s starvation ceiling.
-- In **RUSH-PEAK**, Adaptive equalizes waiting times across all three road users (`7,916 ms` N-S, `7,144 ms` E-W, `9,569 ms` Ped) despite 40 s rotating directional surges, cutting overall wait time by **54%**.
+- In **ASYM N-S**, Fixed timing gives both roads 10 s and the busy one backs up
+  (`15,698 ms` average N-S wait); Adaptive lowers it to `4,963 ms`.
+- In **RUSH-PEAK**, Adaptive waits are `6,734 ms` N-S, `6,081 ms` E-W and
+  `7,689 ms` pedestrian, an overall cut of **38%**.

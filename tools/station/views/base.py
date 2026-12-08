@@ -64,6 +64,11 @@ class View:
     def frame(self, name, fields, t):
         pass
 
+    def key(self, ch):
+        """A key pressed on the picture.  True: the view used it itself (a
+        camera, a zoom) and the board does not get it."""
+        return False
+
     def text(self, line):
         """A line the board printed that is not a $ frame ("failsafe: ...")."""
 

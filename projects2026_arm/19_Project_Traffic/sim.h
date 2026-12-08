@@ -27,7 +27,9 @@ typedef struct {
     uint16_t demand_knob;        /* 0..1000 scaling arrival rates          */
 
     uint8_t  q_ns, q_ew, q_ped;  /* waiting queues (vehicles / peds)       */
-    uint8_t  ped_req;            /* 1 when pedestrian crosswalk requested  */
+    uint8_t  ped_req;            /* 1 while anyone waits to cross          */
+    uint8_t  q_ped_ns;           /* of q_ped, those who walk with N-S green
+                                    (the rest walk with E-W green)         */
 
     uint32_t age_ns_ms;          /* time front N-S vehicle has waited      */
     uint32_t age_ew_ms;          /* time front E-W vehicle has waited      */

@@ -38,5 +38,6 @@ uint8_t app_led_mask(void);
 void app_set_mode(ctrl_mode_t mode);
 void app_set_scenario(sim_scenario_t scenario);
 void app_spawn(int ns, int ew, int ped);
+void app_emergency(int north_south);
 
 #endif
