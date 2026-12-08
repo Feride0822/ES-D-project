@@ -36,9 +36,11 @@ void send_body(const char *body, int len);
 void send_raw(const char *buf, size_t len);
 
 #define KEYS_HELP "  keys     : up = +NS cars, right = +EW cars, down = scenario, s = ped walk,\n" \
-                  "             a = Fixed/Adaptive mode, b/p = reset stats, 1-5 = demand knob, ? = help\n"
+                  "             a = Fixed/Adaptive mode, b/p = reset stats, 1-5 = demand knob, ? = help\n" \
+                  "             (keys: station or Wokwi diagram; this terminal takes shell commands + Enter)\n"
 void print_keys(void);
 
 void task_shell(void *arg);
+void sys_reset(void) __attribute__((noreturn));  /* Wokwi-safe NVIC_SystemReset(): see Main.c */
 
 #endif

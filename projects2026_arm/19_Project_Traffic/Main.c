@@ -30,6 +30,7 @@
 #include "prof.h"
 #include "leds.h"
 #include "app.h"
+#include "ui.h"
 #include "sys.h"
 
 #define BAUD            115200u
@@ -106,6 +107,30 @@ void app_sound(uint32_t hz, uint32_t ms)
     snd_hz  = (uint16_t)(hz > 20000u ? 20000u : hz);
     snd_ms  = (uint16_t)(ms > 2000u ? 2000u : ms);
     snd_req = 1;
+}
+
+/* Every software reset goes through here.  Wokwi's NVIC_SystemReset()
+ * restarts the core without clearing CONTROL: thread mode stays on the
+ * process stack (SPSEL = 1), so the first interrupt after the reboot - inside
+ * pad_init(), long before os_start() - returns with EXC_RETURN 0xFFFFFFFD,
+ * unstacks a frame from the wrong stack and runs off to a garbage PC (and
+ * VS Code lags).  Seen with GDB on Wokwi's port 3333.  Wokwi's reset also
+ * leaves the ADC enabled, so adc_init() fails after the reboot ("pad: buttons
+ * only - ADC failed"; Wokwi ignores RCC's ADCRST).  So: disable the ADC
+ * with ADDIS, stop the tick, clear
+ * pending tick/PendSV, go back to the main stack, then reset.  On silicon
+ * the system reset clears all of this anyway: redundant there. */
+void sys_reset(void)
+{
+    if (ADC1->CR & ADC_CR_ADEN) {               /* RM0490: disable with ADDIS */
+        ADC1->CR |= ADC_CR_ADDIS;
+        for (uint32_t n = 0; n < 100000u && (ADC1->CR & ADC_CR_ADEN); n++) { }
+    }
+    SysTick->CTRL = 0u;
+    SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;
+    __set_CONTROL(0u);          /* SPSEL = 0: MSP from here on */
+    __ISB();
+    NVIC_SystemReset();
 }
 
 static void fault_point(uint32_t t)
@@ -197,10 +222,15 @@ static void task_display(void *arg)
         prof_begin(&prof[T_DISPLAY], last, os_ticks());
         fault_point(T_DISPLAY);
 
+        /* Hold app_lock only for a 184-byte copy, then draw from the copy.
+         * Drawing under the lock took ~30 ms in Wokwi and blocked app (20 ms
+         * period) and leds behind it: 707 app overruns in a 208 s `stats`. */
+        static app_state_t snap;
         os_mutex_lock(&app_lock);
-        oled_clear();
-        app_draw();
+        snap = *app_state();
         os_mutex_unlock(&app_lock);
+        oled_clear();
+        ui_draw(&snap);
 
         if (oled_ok) {
             os_mutex_lock(&bus_lock);
@@ -220,6 +250,15 @@ static void task_display(void *arg)
 
         prof_end(&prof[T_DISPLAY]);
         health_beat(&health, T_DISPLAY);
+
+        /* Overrun guard.  Wokwi's I2C runs at ~100 kHz, so a full repaint
+         * takes longer than DISPLAY_MS; os_delay_until() never sleeps when
+         * behind, and this task would starve health and shell (priority 1):
+         * no watchdog feeds, no shell input.  When late, restart the period
+         * from now so the next wait is a full DISPLAY_MS of sleep.  On
+         * silicon the flush fits the period and this never fires. */
+        uint32_t done = os_ticks();
+        if (done - last >= DISPLAY_MS) { last = done; }
     }
 }
 
@@ -296,7 +335,7 @@ static void task_health(void *arg)
             say("health: no IWDG reset after %u ms - forcing safe ALL-RED + NVIC_SystemReset()\n",
                 FORCE_AFTER_MS);
             os_delay(50);
-            NVIC_SystemReset();
+            sys_reset();
         }
     }
 }

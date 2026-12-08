@@ -200,7 +200,7 @@ void task_shell(void *arg)
         else if (strcmp(line, "reset")  == 0) {
             say("reset\n");
             os_delay(20);
-            NVIC_SystemReset();
+            sys_reset();
         } else {
             say("commands: stats health scan cmp | mode <fixed|adaptive> | scen <bal|asym|ped|rush> |\n"
                 "          spawn <ns|ew|ped> | hang <task> | spin <task> | quiet | loud | reset\n");
