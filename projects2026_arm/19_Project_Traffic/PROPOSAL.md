@@ -30,9 +30,9 @@ REQUIREMENTS (>= 5):
   #  | what is measured                  | unit | limit       | how
   R1 | Conflicting green/yellow/walk     | cnt  | 0           | host test [1] (180k steps)
   R2 | Wait reduction (Asym N-S 10 min)  | %    | >= 40 %     | host test [5] (76% baseline)
-  R3 | Wait reduction (Balanced 10 min)  | %    | >= 15 %     | host test [5] (27% baseline)
+  R3 | Wait reduction (Balanced 10 min)  | %    | >= 15 %     | host test [5] (36% measured)
   R4 | Anti-starvation max green hold    | ms   | <= 23000 ms | host test [4] (21000 ms)
-  R5 | Free RAM headroom on STM32C031C6  | B    | >= 1024 B   | arm-none-eabi-size (1376 B)
+  R5 | Free RAM headroom on STM32C031C6  | B    | >= 1024 B   | linker report (1064 B)
   R6 | Stack high-water mark (all tasks) | %    | <= 75 %     | Wokwi `stats` after >= 60 s
 
 HARDWARE: app board as shipped + 8 Wokwi LEDs on GPIOB:

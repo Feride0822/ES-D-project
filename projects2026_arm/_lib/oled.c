@@ -89,6 +89,44 @@ int oled_flush(void)
     return 0;
 }
 
+/* oled_flush() for a program that clears and redraws every frame, which marks
+ * every page dirty.  A 4-byte FNV-1a fingerprint of what the panel holds is
+ * kept per HALF page (64 bytes of RAM, not a second 1 KB framebuffer), and
+ * only halves whose fingerprint changed are sent.  Do not mix it with
+ * oled_invalidate(): an unchanged half is skipped even when marked dirty. */
+int oled_flush_changed(void)
+{
+    static uint32_t seen[OLED_PAGES][2];
+    for (int p = 0; p < OLED_PAGES; p++) {
+        if (!(dirty & (1u << p))) { continue; }
+        for (int half = 0; half < 2; half++) {
+            const int x0 = half * (OLED_W / 2);
+            uint8_t *data = &fb[p][1 + x0];
+            uint32_t h = 2166136261u;
+            for (int i = 0; i < OLED_W / 2; i++) { h = (h ^ data[i]) * 16777619u; }
+            if (h == seen[p][half]) { continue; }
+            seen[p][half] = 0;               /* unknown until the send works */
+
+            const uint8_t win[6] = {0x21, (uint8_t)x0, (uint8_t)(x0 + OLED_W / 2 - 1),
+                                    0x22, (uint8_t)p, (uint8_t)p};
+            int rc = command(win, sizeof win);
+            if (rc == 0) {
+                /* Borrow the byte in front for the 0x40 control byte. */
+                const uint8_t keep = data[-1];
+                data[-1] = 0x40;
+                rc = i2c_write_read(OLED_ADDR, data - 1, 1u + OLED_W / 2, 0, 0);
+                data[-1] = keep;
+            }
+            if (rc) { return rc; }
+            seen[p][half] = h;
+            bytes_sent += 1u + OLED_W / 2;
+        }
+        dirty &= (uint8_t)~(1u << p);
+    }
+    flushes++;
+    return 0;
+}
+
 void oled_invalidate(void) { dirty = 0xFF; }
 
 int oled_contrast(uint8_t level)

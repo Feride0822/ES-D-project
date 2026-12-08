@@ -81,7 +81,11 @@ static int adaptive_should_end_green(ctrl_t *ctrl, const sim_t *sim,
         ctrl->gap_outs++;
         return 1;
     }
-    if (other_age >= CTRL_ADAPT_STARVE_MS ||
+    /* Under saturation both vehicle ages stay past the cap, so without a floor
+     * every green is cut to the minimum and time is lost to yellow and all-red.
+     * A starved pedestrian still ends the green at the minimum. */
+    if ((ctrl->phase_ms >= CTRL_ADAPT_STARVE_GREEN_MS &&
+         other_age >= CTRL_ADAPT_STARVE_MS) ||
         sim->age_ped_ms >= CTRL_ADAPT_STARVE_MS) {
         return 1;
     }

@@ -23,7 +23,7 @@ This document provides the simulation methodology, arrival/discharge tables, fai
 
 **1-Hour Empirical Validation (`SCEN_ASYM_NS`, `knob = 500`, `seed = 123`):**
 - Expected arrivals in 3,600 s: N-S ≈ 1,512, E-W ≈ 324, Ped ≈ 162.
-- Measured (`host/test_app.c` [9]): **N-S = 1,453**, **E-W = 309**, **Ped = 174** (all within expected Poisson variance; per-axis invariants `arrived_ns + arrived_ew == arrived_veh` and `served_ns + served_ew == served_veh` hold).
+- Measured (`host/test_app.c` [9]): **N-S = 1,466**, **E-W = 309**, **Ped = 174** (all within expected Poisson variance; per-axis invariants `arrived_ns + arrived_ew == arrived_veh` and `served_ns + served_ew == served_veh` hold).
 
 ---
 
@@ -46,19 +46,19 @@ This document provides the simulation methodology, arrival/discharge tables, fai
 
 ## 4. Measured Fixed vs. Adaptive Fairness & Wait-Time Results
 
-Measured with `host/run.sh` (`seed = 2026`, `knob = 500`, `600,000 ms` = 10 simulated minutes per run, `23/23` checks passing):
+Measured with `host/run.sh` (`seed = 2026`, `knob = 500`, `600,000 ms` = 10 simulated minutes per run, one seed; the multi-seed sweep is in `FINAL_REPORT.md`):
 
 | Scenario | Mode | Overall Avg (ms) | N-S Avg (ms) | E-W Avg (ms) | Ped Avg (ms) | Max Wait (ms) | Served | Wait Reduction |
 |---|---|---|---|---|---|---|---|---|
 | **BALANCED** | Fixed | 12,816 | 14,248 | 12,037 | 9,912 | 117,180 | 306 | — |
-| **BALANCED** | Adaptive | **9,275** | 10,082 | 8,146 | 10,524 | 67,220 | 311 | **27%** |
+| **BALANCED** | Adaptive | **8,128** | 8,084 | 7,782 | 9,759 | 25,060 | 311 | **36%** |
 | **ASYM N-S** | Fixed | 34,664 | 43,946 | 10,775 | 10,413 | 428,060 | 257 | — |
 | **ASYM N-S** | Adaptive | **8,051** | 7,278 | 9,293 | 13,020 | 22,940 | 298 | **76%** |
 | **PED-HEAVY** | Fixed | 12,752 | 13,095 | 11,893 | 13,237 | 69,180 | 375 | — |
-| **PED-HEAVY** | Adaptive | **9,512** | 11,665 | 9,599 | 7,407 | 74,760 | 372 | **25%** |
+| **PED-HEAVY** | Adaptive | **8,951** | 10,546 | 8,443 | 7,927 | 35,740 | 377 | **29%** |
 | **RUSH-PEAK** | Fixed | 17,260 | 17,089 | 19,242 | 10,956 | 94,940 | 348 | — |
-| **RUSH-PEAK** | Adaptive | **9,877** | 9,759 | 9,853 | 10,306 | 56,520 | 350 | **42%** |
+| **RUSH-PEAK** | Adaptive | **7,781** | 7,916 | 7,144 | 9,569 | 38,120 | 350 | **54%** |
 
 **Fairness observations:**
 - In **ASYM N-S**, Fixed timing severely starves the main N-S arterial (`43,946 ms` avg, `428,060 ms` max wait) because it allocates equal 10 s greens and mandatory 5 s ped phases; Adaptive drops N-S wait by 83% while keeping E-W (`9,293 ms`) and Ped (`13,020 ms`) well below the 18 s starvation ceiling.
-- In **RUSH-PEAK**, Adaptive equalizes waiting times across all three road users (`9,759 ms` N-S, `9,853 ms` E-W, `10,306 ms` Ped) despite 40 s rotating directional surges, cutting overall wait time by **42%**.
+- In **RUSH-PEAK**, Adaptive equalizes waiting times across all three road users (`7,916 ms` N-S, `7,144 ms` E-W, `9,569 ms` Ped) despite 40 s rotating directional surges, cutting overall wait time by **54%**.

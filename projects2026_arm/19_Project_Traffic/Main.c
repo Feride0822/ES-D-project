@@ -234,7 +234,7 @@ static void task_display(void *arg)
 
         if (oled_ok) {
             os_mutex_lock(&bus_lock);
-            int rc = oled_flush();
+            int rc = oled_flush_changed();
             os_mutex_unlock(&bus_lock);
             if (rc != 0) { i2c_errors++; }
         }

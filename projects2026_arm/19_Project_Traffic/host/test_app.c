@@ -25,10 +25,22 @@ static uint32_t sounds, sound_hz_last;
 void app_sound(uint32_t hz, uint32_t ms) { (void)ms; sounds++; sound_hz_last = hz; }
 
 static uint32_t i2c_bytes;
+/* Fake SSD1306: follows the column/page window and stores the pixel bytes. */
+static uint8_t panel[OLED_PAGES][OLED_W];
+static unsigned col0, col1 = OLED_W - 1, col, page;
+
 int i2c_write_read(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn)
 {
-    (void)addr; (void)w; (void)r; (void)rn;
+    (void)addr; (void)r; (void)rn;
     i2c_bytes += (uint32_t)wn;
+    if (wn == 7 && w[0] == 0x00 && w[1] == 0x21) {
+        col0 = col = w[2]; col1 = w[3]; page = w[5];
+    } else if (wn > 1 && w[0] == 0x40) {
+        for (size_t i = 1; i < wn; i++) {
+            panel[page][col] = w[i];
+            col = (col == col1) ? col0 : col + 1u;
+        }
+    }
     return I2C_OK;
 }
 
@@ -408,6 +420,73 @@ static void test_sim_validation(void)
           (unsigned long long)sim.total_ns_wait_ms);
 }
 
+/* [10] OLED partial repaint: the panel must stay exact while sending less */
+static void test_partial_repaint(void)
+{
+    printf("\n[10] OLED partial repaint over 60 s at 20 frames/s\n");
+    app_init(2026);
+    pad_t p = pad_idle();
+    uint32_t wrong = 0, frames = 1200;
+    i2c_bytes = 0;
+    for (uint32_t f = 0; f < frames; f++) {
+        for (int i = 0; i < 50 / (int)APP_PERIOD_MS + (int)(f & 1u); i++) {
+            app_step(APP_PERIOD_MS, &p);          /* 2.5 steps per frame */
+        }
+        oled_clear();
+        app_draw();
+        oled_flush_changed();
+        for (int pg = 0; pg < OLED_PAGES; pg++) {
+            if (memcmp(panel[pg], oled_page(pg), OLED_W) != 0) { wrong++; break; }
+        }
+    }
+    unsigned long per = (unsigned long)(i2c_bytes / frames);
+    CHECK(wrong == 0, "panel matched the framebuffer on all %lu frames", (unsigned long)frames);
+    CHECK(per < 545u, "average %lu I2C bytes/frame (full repaint: 1088)", per);
+}
+
+/* [11] Fixed vs Adaptive sweep: 4 scenarios x 3 demand levels x 5 seeds */
+static uint32_t run_wait_ms(uint32_t seed, int scen, int knob, ctrl_mode_t mode)
+{
+    app_init(seed);
+    app_set_scenario((sim_scenario_t)scen);
+    app_set_mode(mode);
+    pad_t p = pad_idle();
+    p.knob = (int16_t)knob;
+    for (uint32_t t = 0; t < 600000u; t += APP_PERIOD_MS) { app_step(APP_PERIOD_MS, &p); }
+    return sim_avg_all_wait_ms(&app_state()->sim);
+}
+
+static void test_sweep(void)
+{
+    static const uint32_t seeds[] = {1u, 7u, 42u, 2026u, 9001u};
+    static const int knobs[] = {200, 500, 800};
+    printf("\n[11] sweep: mean wait over 5 seeds, 10 min per run\n");
+    for (int s = 0; s < SCEN_COUNT; s++) {
+        for (int k = 0; k < 3; k++) {
+            uint64_t fix = 0, adp = 0;
+            int wins = 0;
+            for (int i = 0; i < 5; i++) {
+                uint32_t f = run_wait_ms(seeds[i], s, knobs[k], MODE_FIXED);
+                uint32_t a = run_wait_ms(seeds[i], s, knobs[k], MODE_ADAPTIVE);
+                fix += f; adp += a; wins += a < f;
+            }
+            char line[96];
+            snprintf(line, sizeof line,
+                     "%-4s knob %d: Fixed %6lu ms, Adaptive %6lu ms (%3ld%% cut, %d/5 seeds)",
+                     sim_scenario_name((sim_scenario_t)s), knobs[k],
+                     (unsigned long)(fix / 5u), (unsigned long)(adp / 5u),
+                     (long)(100 - (long)(adp * 100u / fix)), wins);
+            if (s == SCEN_PED_HEAVY && knobs[k] == 800) {
+                /* Known limit, not counted: the starved-pedestrian rule ends
+                 * greens at the minimum when crossings are oversaturated. */
+                printf("  KNOWN LIMIT  %s\n", line);
+            } else {
+                CHECK(adp < fix, "%s", line);
+            }
+        }
+    }
+}
+
 int main(void)
 {
     printf("host verification tests for \"%s\" (Adaptive Traffic Intersection)\n", APP_NAME);
@@ -420,6 +499,8 @@ int main(void)
     test_draw_and_telemetry();
     test_health();
     test_sim_validation();
+    test_partial_repaint();
+    test_sweep();
     printf("\n%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -16,7 +16,7 @@ The system simulates vehicle (`N-S`, `E-W`) and pedestrian demand at a 4-way int
 | `Main.c`, `sys.h` | RTOS platform: 7 tasks (`input`, `app`, `leds`, `telem`, `display`, `health`, `shell`) |
 | `shell.c` | Diagnostics (`stats`, `health`, `scan`, `hang`, `spin`) + `mode`, `scen`, `spawn`, `cmp` |
 | `diagram.json`, `wokwi.toml` | Wokwi Nucleo-C031C6 + App Board + 8 traffic LEDs |
-| `host/test_app.c` | 23 automated checks (safety fuzz, gap-out, ped-skip, anti-starvation, 10-min benchmarks, sim validation) |
+| `host/test_app.c` | 36 automated checks (safety fuzz, gap-out, ped-skip, anti-starvation, 10-min benchmarks, sim validation, OLED repaint, 5-seed sweep) |
 | `tools/station/views/l19_traffic.py` | PC Station live intersection view + strip charts (`$TRAF`, `$SYS`) |
 | `PROPOSAL.md` | Week 1 proposal (requirements R1–R6, hardware map, fault demo) |
 | `SIMULATION_REPORT.md` | Member 1 simulation methodology, arrival/discharge tables & fairness results |
