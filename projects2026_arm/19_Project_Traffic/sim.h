@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #define SIM_MAX_QUEUE     20u
+#define SIM_STOPPED       0xFFFFFFFFu  /* disch_*_ms of a stream with red   */
 #define SIM_RUSH_CYCLE_MS 120000u  /* 2-minute repeating rush-hour cycle */
 
 typedef enum {
@@ -59,7 +60,8 @@ typedef struct {
     uint32_t max_ped_wait_ms;
     uint32_t max_wait_ms;        /* overall max across all three axes      */
 
-    uint32_t disch_ns_ms;        /* discharge timers while green/walk      */
+    uint32_t disch_ns_ms;        /* ms until the next may leave, or       */
+                                 /* SIM_STOPPED while the stream has red  */
     uint32_t disch_ew_ms;
     uint32_t disch_ped_ms;
 } sim_t;

@@ -52,8 +52,8 @@ static void twin_step(const app_state_t *s)
         twin_restart(s);                 /* the real one restarted: so do we */
         for (uint32_t t = APP_PERIOD_MS; t < s->time_ms; t += APP_PERIOD_MS) {
             ctrl_step(&twin_ctrl, &twin_sim, APP_PERIOD_MS);
-            sim_step(&twin_sim, APP_PERIOD_MS, twin_ctrl.phase == PH_NS_GREEN,
-                     twin_ctrl.phase == PH_EW_GREEN, ctrl_walk(&twin_ctrl) == CTRL_WALK_ON);
+            sim_step(&twin_sim, APP_PERIOD_MS, ctrl_moving(&twin_ctrl, 1),
+                     ctrl_moving(&twin_ctrl, 0), ctrl_walk(&twin_ctrl) == CTRL_WALK_ON);
         }
     }
     last_time = s->time_ms;
@@ -62,8 +62,8 @@ static void twin_step(const app_state_t *s)
     if (s->time_ms == 0u) { return; }
     twin_sim.demand_knob = s->sim.demand_knob;
     ctrl_step(&twin_ctrl, &twin_sim, APP_PERIOD_MS);
-    sim_step(&twin_sim, APP_PERIOD_MS, twin_ctrl.phase == PH_NS_GREEN,
-             twin_ctrl.phase == PH_EW_GREEN, ctrl_walk(&twin_ctrl) == CTRL_WALK_ON);
+    sim_step(&twin_sim, APP_PERIOD_MS, ctrl_moving(&twin_ctrl, 1),
+             ctrl_moving(&twin_ctrl, 0), ctrl_walk(&twin_ctrl) == CTRL_WALK_ON);
     /* Cars and people added by hand on the real one arrive here too. */
     uint32_t ns = s->sim.arrived_ns + s->sim.dropped_ns;
     uint32_t ew = s->sim.arrived_ew + s->sim.dropped_ew;

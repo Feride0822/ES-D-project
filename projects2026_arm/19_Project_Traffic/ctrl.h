@@ -34,6 +34,9 @@ typedef enum { CTRL_WALK_OFF = 0, CTRL_WALK_ON, CTRL_WALK_CLEAR } ctrl_walk_t;
 #define CTRL_FIXED_GREEN_MS       10000u
 #define CTRL_FIXED_PED_MS          5000u
 #define CTRL_YELLOW_MS             2000u
+/* Cars already at the line keep going for the first part of the yellow, as
+ * drivers do; the conflicting road still waits for all of yellow + all-red. */
+#define CTRL_YELLOW_GO_MS          1000u
 #define CTRL_ALL_RED_MS            1000u
 #define CTRL_PED_CLEAR_MS          2000u
 #define CTRL_EMERGENCY_HOLD_MS     8000u   /* green an ambulance is given    */
@@ -71,6 +74,8 @@ void ctrl_set_mode(ctrl_t *ctrl, ctrl_mode_t mode);
 void ctrl_step(ctrl_t *ctrl, sim_t *sim, uint32_t dt_ms);
 uint32_t ctrl_remaining_ms(const ctrl_t *ctrl);
 ctrl_walk_t ctrl_walk(const ctrl_t *ctrl);
+/* 1 if that road's cars may move now: its green, or the start of its yellow. */
+int ctrl_moving(const ctrl_t *ctrl, int north_south);
 /* An ambulance on one road: both modes bring its green round through the
  * normal walk clearance, yellow and all-red, and hold it. */
 void ctrl_emergency(ctrl_t *ctrl, int north_south);

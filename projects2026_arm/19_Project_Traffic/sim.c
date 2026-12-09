@@ -3,7 +3,7 @@
  */
 #include "sim.h"
 
-#define STARTUP_LOST_MS   600u    /* initial reaction lag when green turns on */
+#define STARTUP_LOST_MS   600u    /* first car moves this long after green    */
 #define VEH_DISCHARGE_MS  900u    /* ~1.11 veh/s saturation flow during green */
 #define PED_DISCHARGE_MS  450u    /* ~2.22 ped/s crossing flow during walk    */
 
@@ -59,7 +59,7 @@ void sim_reset_stats(sim_t *sim, uint32_t seed)
     sim->max_ped_wait_ms = 0u;
     sim->max_wait_ms = 0u;
 
-    sim->disch_ns_ms = sim->disch_ew_ms = sim->disch_ped_ms = 0u;
+    sim->disch_ns_ms = sim->disch_ew_ms = sim->disch_ped_ms = SIM_STOPPED;
 }
 
 void sim_set_scenario(sim_t *sim, sim_scenario_t scen)
@@ -146,18 +146,26 @@ static int roll_arrival(sim_t *sim, uint32_t rate_mHz, uint32_t dt_ms)
     return r < prob_ppm;
 }
 
+/* *disch_ms counts down to the moment the next one may leave; SIM_STOPPED
+ * while the stream has red.  When it goes, the first leaves after the
+ * reaction time and the rest one headway apart.  (It used to wait reaction
+ * time PLUS a headway - 1.5 s of green with nothing moving - and kept
+ * counting while the queue was empty, so later arrivals left 20 ms apart.) */
 static void discharge_queue(int active, uint32_t dt_ms,
                             uint32_t startup_ms, uint32_t headway_ms,
                             uint8_t *q, uint32_t *disch_ms,
                             uint32_t *served, uint32_t *age_ms)
 {
     if (!active) {
-        *disch_ms = 0u;
+        *disch_ms = SIM_STOPPED;
         return;
     }
-    *disch_ms += dt_ms;
-    if (*q > 0u && *disch_ms >= startup_ms + headway_ms) {
-        *disch_ms -= headway_ms;
+    if (*disch_ms == SIM_STOPPED) {
+        *disch_ms = startup_ms;
+    }
+    *disch_ms = *disch_ms > dt_ms ? *disch_ms - dt_ms : 0u;
+    if (*q > 0u && *disch_ms == 0u) {
+        *disch_ms = headway_ms;
         (*q)--;
         (*served)++;
         if (*q == 0u) {

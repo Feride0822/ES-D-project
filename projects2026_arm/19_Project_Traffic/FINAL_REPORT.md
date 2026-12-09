@@ -9,7 +9,7 @@ The firmware simulates cars and pedestrians at a four-way crossing, drives eight
 signal LEDs and a 128x64 OLED, and compares a **fixed-time** controller with an
 **adaptive** one. On the PC benchmark (seed 2026, demand 500, 10 simulated
 minutes) adaptive control cuts mean waiting time by **18 %** (balanced),
-**60 %** (heavy north-south), **21 %** (many pedestrians) and **38 %** (rush
+**53 %** (heavy north-south), **26 %** (many pedestrians) and **36 %** (rush
 peak). Averaged over 5 seeds it wins 12 of 12 scenario and demand cases
 (section 6).
 
@@ -23,7 +23,7 @@ north-south green opens the crossings over the east-west road, and the reverse.
 | # | Requirement | Limit | Measured | Method | Pass |
 |---|---|---|---|---|---|
 | R1 | Conflicting green/yellow/walk | 0 | 0 in 180 000 steps | host test [1] | yes |
-| R2 | Wait cut, heavy N-S | >= 40 % | 60 % | host test [5] | yes |
+| R2 | Wait cut, heavy N-S | >= 40 % | 53 % | host test [5] | yes |
 | R3 | Wait cut, balanced | >= 15 % | 18 % | host test [5] | yes |
 | R4 | Waiting side gets green | <= 23 000 ms | 21 000 ms | host test [4] | yes |
 | R5 | Free RAM | >= 1024 B | 1048 B | linker report | yes |
@@ -84,7 +84,12 @@ clearance. It ends as soon as its road is empty and anyone wants the other one.
 A vehicle or pedestrian waiting over 18 s for the other direction ends it after
 16 s. A walk is given only if someone is waiting, sized to the queue (1 s +
 0.45 s a person, 3 to 9 s). Every change goes through 2 s yellow and 1 s
-all-red.
+all-red. A green that reaches 24 s with nobody waiting elsewhere stays green
+rather than stopping and restarting the same road.
+
+**Car movement.** The first queued car moves 0.6 s after its green (reaction
+time), then one every 0.9 s. Cars already at the line may use the first 1 s of
+yellow; the other road still waits for the whole yellow and all-red.
 
 **Emergency vehicle.** `emergency ns|ew` (station keys `n`, `w`) gives that
 road priority in both modes. A walk on the other road is shortened to its 2 s
@@ -117,7 +122,7 @@ sends only the halves that differ. In the PC test the average frame fell from
 
 ## 5. Memory
 
-FLASH 25 764 B of 32 KB (78.6 %). RAM 11 240 B of 12 KB (91.5 %). The health
+FLASH 25 860 B of 32 KB (78.9 %). RAM 11 240 B of 12 KB (91.5 %). The health
 task's stack was trimmed from 240 to 232 words to keep R5.
 
 | Task | Stack used / size (words), before the last changes |
@@ -141,18 +146,18 @@ Mean wait over 5 seeds, 10 simulated minutes each:
 
 | Scenario | Demand | Fixed (s) | Adaptive (s) | Cut | Seeds won |
 |---|---|---|---|---|---|
-| Balanced | 200 | 6.9 | 5.3 | 24 % | 5/5 |
-| Balanced | 500 | 7.7 | 6.3 | 19 % | 5/5 |
-| Balanced | 800 | 11.5 | 8.2 | 29 % | 5/5 |
-| Heavy N-S | 200 | 7.8 | 4.7 | 39 % | 5/5 |
-| Heavy N-S | 500 | 21.7 | 6.2 | 72 % | 5/5 |
-| Heavy N-S | 800 | 30.1 | 10.0 | 67 % | 5/5 |
-| Pedestrians | 200 | 7.2 | 5.5 | 24 % | 5/5 |
-| Pedestrians | 500 | 7.8 | 6.5 | 17 % | 5/5 |
-| Pedestrians | 800 | 9.9 | 7.5 | 25 % | 5/5 |
-| Rush peak | 200 | 7.1 | 5.1 | 29 % | 5/5 |
-| Rush peak | 500 | 9.9 | 6.6 | 34 % | 5/5 |
-| Rush peak | 800 | 16.5 | 8.9 | 47 % | 5/5 |
+| Balanced | 200 | 5.7 | 4.1 | 29 % | 5/5 |
+| Balanced | 500 | 6.2 | 4.8 | 24 % | 5/5 |
+| Balanced | 800 | 7.5 | 6.1 | 19 % | 5/5 |
+| Heavy N-S | 200 | 6.2 | 3.6 | 42 % | 5/5 |
+| Heavy N-S | 500 | 10.4 | 4.7 | 55 % | 5/5 |
+| Heavy N-S | 800 | 24.7 | 7.2 | 72 % | 5/5 |
+| Pedestrians | 200 | 6.2 | 4.3 | 31 % | 5/5 |
+| Pedestrians | 500 | 6.7 | 4.9 | 27 % | 5/5 |
+| Pedestrians | 800 | 7.4 | 5.8 | 22 % | 5/5 |
+| Rush peak | 200 | 5.9 | 3.9 | 36 % | 5/5 |
+| Rush peak | 500 | 7.6 | 5.0 | 35 % | 5/5 |
+| Rush peak | 800 | 10.9 | 6.7 | 39 % | 5/5 |
 
 **What the sweep found.** The single-seed benchmark passed while adaptive was up
 to 92 % worse than fixed at high demand. With long queues, the 18 s starvation
@@ -183,6 +188,18 @@ fixed for pedestrians at demand 800: a waiting pedestrian cut every green after
 5 s. Holding pedestrians to the same 16 s floor as vehicles fixed it. This was
 tuned on the same seeds that report it.
 
+**Stopped time at a switch.** Watching the station, the junction sat frozen for
+about 4.5 s at every change. Measured over 60 runs: the 2 s yellow and 1 s
+all-red, plus 1.5 s of green before the first car moved, because `sim.c` waited
+the reaction time *plus* a headway. Its timer also kept running while a green
+road was empty, so cars arriving later left 20 ms apart. Fixed in `sim.c` (first
+car at 0.6 s, then 0.9 s apart) and by letting cars use the first second of
+yellow. In 22 of those runs adaptive also took a green at 24 s through yellow
+and all-red and straight back to the same road; now it stays green. The 1 s
+all-red is kept. The simulator changes help fixed timing too (its mean over the
+sweep fell from 12.6 s to 9.1 s), so the percentage cuts above are against a
+faster baseline; mean adaptive wait fell from 6.75 s to 5.04 s over 20 seeds.
+
 **Wokwi observations** (before the walk rule changed): all eight LEDs matched
 every phase in both modes, with never two greens.
 
@@ -210,8 +227,8 @@ Register and bit names against `stm32c031xx.h`: full tables in
   road is green.
 - The new screen flush and controller rule have **not been run in Wokwi**; the
   timing and stack figures above are older.
-- The second tuning pass (section 6) was measured on the PC only; it has
-  **not been run in Wokwi**.
+- The second tuning pass and the stopped-time fixes (section 6) were measured
+  on the PC only; they have **not been run in Wokwi**.
 - At demand 800 queues still reach the 20-car cap and a few arrivals are
   dropped (under 5 per 10 minutes on average), which flatters both modes.
 - Demand is a model, not recorded traffic.
@@ -251,16 +268,16 @@ host verification tests for "traffic" (Adaptive Traffic Intersection)
   PASS  E-W received green at 21000 ms despite continuous N-S queue (limit 23000 ms)
 
 [5] comparison benchmark: Fixed vs Adaptive over 10 minutes (600 000 ms) per scenario
-  PASS  BALANCED  : Fixed= 7185 ms (NS= 7310 EW= 6418 PD= 9857 max= 59540 srv=311) vs Adapt= 5836 ms (NS= 5373 EW= 6107 PD= 6698 max= 28500 srv=312) -> 18% cut
-  PASS  ASYM N-S  : Fixed=13441 ms (NS=15698 EW= 6081 PD= 8885 max=153420 srv=297) vs Adapt= 5344 ms (NS= 4963 EW= 6757 PD= 5654 max= 18200 srv=301) -> 60% cut
-  PASS  PED-HEAVY : Fixed= 7524 ms (NS= 7197 EW= 6441 PD= 8849 max=152290 srv=379) vs Adapt= 5871 ms (NS= 5546 EW= 5865 PD= 6182 max= 56690 srv=381) -> 21% cut
-  PASS  RUSH-PEAK : Fixed=10587 ms (NS= 9112 EW=12084 PD= 9803 max= 50980 srv=352) vs Adapt= 6560 ms (NS= 6734 EW= 6081 PD= 7689 max= 33000 srv=352) -> 38% cut
+  PASS  BALANCED  : Fixed= 6525 ms (NS= 6585 EW= 5752 PD= 9499 max= 59100 srv=312) vs Adapt= 5293 ms (NS= 4928 EW= 5297 PD= 6843 max= 27860 srv=311) -> 18% cut
+  PASS  ASYM N-S  : Fixed=10202 ms (NS=11523 EW= 5526 PD= 8518 max=113120 srv=299) vs Adapt= 4723 ms (NS= 4596 EW= 5362 PD= 4384 max= 17760 srv=301) -> 53% cut
+  PASS  PED-HEAVY : Fixed= 6967 ms (NS= 6519 EW= 5791 PD= 8493 max=152760 srv=381) vs Adapt= 5144 ms (NS= 4975 EW= 4750 PD= 5673 max= 34740 srv=381) -> 26% cut
+  PASS  RUSH-PEAK : Fixed= 8994 ms (NS= 7828 EW= 9870 PD= 9434 max= 47080 srv=353) vs Adapt= 5748 ms (NS= 5159 EW= 5988 PD= 6668 max= 27260 srv=353) -> 36% cut
 
 [6] determinism: same seed + same inputs = identical $TRAF telemetry
   PASS  run 1 "TRAF,120,0,0,5,8,6,4,0,0,80,120,0,80,0,0,0,0" == run 2 "TRAF,120,0,0,5,8,6,4,0,0,80,120,0,80,0,0,0,0"
 
 [7] OLED draw & $TRAF telemetry size check
-  PASS  intersection OLED drew 2500 lit pixels (1088 I2C bytes)
+  PASS  intersection OLED drew 2503 lit pixels (1088 I2C bytes)
   PASS  longest $TRAF body 49/80 bytes: "TRAF,20,1,0,5,9,2,2,0,0,20,20,0,0,20,0,0,0"
 
 [8] health: 5 watched tasks (input, app, leds, display, telem)
@@ -274,26 +291,26 @@ host verification tests for "traffic" (Adaptive Traffic Intersection)
   PASS  RUSH slot 2 (90s): Ped=180 mHz surge
   PASS  queue cap=20 enforced (dropped_ns=7, dropped_ped=3)
   PASS  1h ASYM arrivals: NS=1466 (~1512), EW=309 (~324), PED=174 (~162)
-  PASS  per-axis invariants hold (avg NS=6091 EW=7182 PED=8196 ms)
+  PASS  per-axis invariants hold (avg NS=5376 EW=5477 PED=7246 ms)
   PASS  64-bit wait accumulator exceeded UINT32_MAX cleanly (5000000000 ms)
 
 [10] OLED partial repaint over 60 s at 20 frames/s
   PASS  panel matched the framebuffer on all 1200 frames
-  PASS  average 75 I2C bytes/frame (full repaint: 1088)
+  PASS  average 73 I2C bytes/frame (full repaint: 1088)
 
 [11] sweep: mean wait over 5 seeds, 10 min per run
-  PASS  BAL  knob 200: Fixed   6938 ms, Adaptive   5321 ms ( 24% cut, 5/5 seeds)
-  PASS  BAL  knob 500: Fixed   7692 ms, Adaptive   6251 ms ( 19% cut, 5/5 seeds)
-  PASS  BAL  knob 800: Fixed  11529 ms, Adaptive   8240 ms ( 29% cut, 5/5 seeds)
-  PASS  ASYM knob 200: Fixed   7770 ms, Adaptive   4741 ms ( 39% cut, 5/5 seeds)
-  PASS  ASYM knob 500: Fixed  21677 ms, Adaptive   6241 ms ( 72% cut, 5/5 seeds)
-  PASS  ASYM knob 800: Fixed  30060 ms, Adaptive   9979 ms ( 67% cut, 5/5 seeds)
-  PASS  PED  knob 200: Fixed   7244 ms, Adaptive   5546 ms ( 24% cut, 5/5 seeds)
-  PASS  PED  knob 500: Fixed   7762 ms, Adaptive   6463 ms ( 17% cut, 5/5 seeds)
-  PASS  PED  knob 800: Fixed   9940 ms, Adaptive   7512 ms ( 25% cut, 5/5 seeds)
-  PASS  RUSH knob 200: Fixed   7111 ms, Adaptive   5108 ms ( 29% cut, 5/5 seeds)
-  PASS  RUSH knob 500: Fixed   9875 ms, Adaptive   6609 ms ( 34% cut, 5/5 seeds)
-  PASS  RUSH knob 800: Fixed  16479 ms, Adaptive   8868 ms ( 47% cut, 5/5 seeds)
+  PASS  BAL  knob 200: Fixed   5726 ms, Adaptive   4081 ms ( 29% cut, 5/5 seeds)
+  PASS  BAL  knob 500: Fixed   6228 ms, Adaptive   4786 ms ( 24% cut, 5/5 seeds)
+  PASS  BAL  knob 800: Fixed   7451 ms, Adaptive   6100 ms ( 19% cut, 5/5 seeds)
+  PASS  ASYM knob 200: Fixed   6175 ms, Adaptive   3583 ms ( 42% cut, 5/5 seeds)
+  PASS  ASYM knob 500: Fixed  10422 ms, Adaptive   4749 ms ( 55% cut, 5/5 seeds)
+  PASS  ASYM knob 800: Fixed  24691 ms, Adaptive   7158 ms ( 72% cut, 5/5 seeds)
+  PASS  PED  knob 200: Fixed   6197 ms, Adaptive   4317 ms ( 31% cut, 5/5 seeds)
+  PASS  PED  knob 500: Fixed   6650 ms, Adaptive   4913 ms ( 27% cut, 5/5 seeds)
+  PASS  PED  knob 800: Fixed   7388 ms, Adaptive   5827 ms ( 22% cut, 5/5 seeds)
+  PASS  RUSH knob 200: Fixed   5942 ms, Adaptive   3852 ms ( 36% cut, 5/5 seeds)
+  PASS  RUSH knob 500: Fixed   7579 ms, Adaptive   4968 ms ( 35% cut, 5/5 seeds)
+  PASS  RUSH knob 800: Fixed  10897 ms, Adaptive   6697 ms ( 39% cut, 5/5 seeds)
 
 [12] emergency vehicle: green within 8 s from any moment, both modes
   PASS  unsafe LEDs 0, walks cut to yellow 0

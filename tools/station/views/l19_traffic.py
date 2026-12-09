@@ -186,7 +186,12 @@ class Traffic(View):
         v = ints(f, 17)
         if v is None:
             self.bad += 1
+            # 14 fields: firmware from before the 17-field $TRAF (walk state,
+            # crossing queue, emergency).  Main.hex is not in git, so a pull
+            # leaves the board running the old build until it is rebuilt.
+            self.old_fw = len(f) == 14
             return
+        self.old_fw = False
         self._departures(self.traf, v, t)
         self.traf, self.traf_t = v, t
         self.wait_strip.add(t, **{"avg wait s": v[9] / 1000.0, "max wait s": v[10] / 1000.0})
@@ -245,8 +250,14 @@ class Traffic(View):
         x0, y0, w, h = 10, 10, w - 20, h - 20
         v = self.traf
         if v is None:
-            c.create_text(x0 + w / 2, y0 + h / 2, fill=DIM, font=self.fnt(16, True),
-                          text="waiting for $TRAF ... (quiet? type loud)")
+            if getattr(self, "old_fw", False):
+                c.create_text(x0 + w / 2, y0 + h / 2, fill="#f07178", font=self.fnt(16, True),
+                              justify="center",
+                              text="the board runs OLD firmware (14-field $TRAF, this view needs 17)\n"
+                                   "rebuild: sh build.sh  (Windows: build.bat), then restart Wokwi")
+            else:
+                c.create_text(x0 + w / 2, y0 + h / 2, fill=DIM, font=self.fnt(16, True),
+                              text="waiting for $TRAF ... (quiet? type loud)")
             return
         top = y0 + self._draw_header(x0, y0, w, v) + 8
         foot = 20

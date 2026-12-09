@@ -91,8 +91,15 @@ static int adaptive_should_end_green(ctrl_t *ctrl, const sim_t *sim,
         ctrl->phase_ms < walk_end(ctrl)) {
         return 0;
     }
+    /* Max green ends the green only for someone who wants the other road;
+     * otherwise yellow, all-red and green again here is a 3 s stop for
+     * nothing.  The green rests here and keeps serving. */
     if (ctrl->phase_ms >= CTRL_ADAPT_MAX_GREEN_MS) {
-        return 1;
+        if (wanted) {
+            return 1;
+        }
+        ctrl->target_ms = add_ms(ctrl->phase_ms, CTRL_ADAPT_EXTEND_MS);
+        return 0;
     }
 
     /* Gap-out: no car left here and someone is waiting elsewhere. */
@@ -261,6 +268,17 @@ uint32_t ctrl_remaining_ms(const ctrl_t *ctrl)
         return 0u;
     }
     return ctrl->target_ms - ctrl->phase_ms;
+}
+
+int ctrl_moving(const ctrl_t *ctrl, int north_south)
+{
+    if (ctrl == 0) {
+        return 0;
+    }
+    ctrl_phase_t green = north_south ? PH_NS_GREEN : PH_EW_GREEN;
+    ctrl_phase_t yellow = north_south ? PH_NS_YELLOW : PH_EW_YELLOW;
+    return ctrl->phase == green ||
+           (ctrl->phase == yellow && ctrl->phase_ms <= CTRL_YELLOW_GO_MS);
 }
 
 ctrl_walk_t ctrl_walk(const ctrl_t *ctrl)

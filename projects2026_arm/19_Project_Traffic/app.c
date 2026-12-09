@@ -176,8 +176,8 @@ void app_step(uint32_t dt_ms, const pad_t *pad)
     }
 
     sim_step(&state.sim, dt_ms,
-             state.ctrl.phase == PH_NS_GREEN,
-             state.ctrl.phase == PH_EW_GREEN,
+             ctrl_moving(&state.ctrl, 1),
+             ctrl_moving(&state.ctrl, 0),
              ctrl_walk(&state.ctrl) == CTRL_WALK_ON);
 }
 
